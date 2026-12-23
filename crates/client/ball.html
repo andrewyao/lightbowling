@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Light Bowling Ball</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23ff2a86'/><g fill='%23260313'><circle cx='14' cy='9' r='2'/><circle cx='20' cy='9' r='2'/><circle cx='18' cy='14' r='2.2'/></g></svg>" />
+    <style>
+      :root { --ink: #f7f0ff; --muted: rgba(235, 224, 255, 0.76); --own: #ff3d95; --on-own: #2b0214; --red: #ff7a66; --night: #120b26; }
+      [data-place="1"] { --own: #3aa8ff; --on-own: #03182b; }
+      [data-place="2"] { --own: #ffbf3c; --on-own: #2b1c02; }
+      html, body { margin: 0; height: 100%; background: var(--night); color: var(--ink); font: 500 17px/1.4 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+      body { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; min-height: 100dvh; padding: max(28px, env(safe-area-inset-top)) 18px max(22px, env(safe-area-inset-bottom)); text-align: center; transition: background 0.25s; }
+      /* Told from across a room, and from the corner of an eye. */
+      body[data-moves="true"] { background: color-mix(in srgb, var(--own) 34%, var(--night)); }
+      h1 { margin: 0; font-size: 19px; color: var(--own); }
+      #middle { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+      #say { font-size: 34px; line-height: 1.1; font-weight: 800; text-wrap: balance; overflow-wrap: anywhere; }
+      #how { color: var(--muted); margin: 0; text-wrap: pretty; }
+      #link { font-size: 14px; color: var(--muted); }
+      #link.off, #sleepy { color: var(--red); }
+      #sleepy { font-size: 14px; }
+      form { display: grid; gap: 12px; }
+      input { font: inherit; font-size: 24px; font-weight: 700; text-align: center; padding: 15px; border-radius: 16px; border: 2px solid var(--own); background: rgba(255,255,255,0.08); color: var(--ink); -webkit-user-select: text; user-select: text; min-width: 0; }
+      input::placeholder { color: var(--muted); }
+      button { font: inherit; font-size: 22px; font-weight: 800; padding: 20px; border-radius: 18px; border: 2px solid transparent; background: var(--own); color: var(--on-own); }
+      button.quiet { background: rgba(255,255,255,0.09); color: var(--ink); font-size: 16px; padding: 13px; }
+      button[aria-pressed="true"] { border-color: var(--own); color: var(--own); }
+      #buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      #buttons > * { grid-column: 1 / -1; }
+      #buttons > .half { grid-column: auto; }
+      .hidden { display: none !important; }
+      body.flash { animation: flash 0.6s ease-out; }
+      body.party { animation: flash 0.6s ease-out 4; }
+      @keyframes flash { from { background: var(--own); } }
+      @media (prefers-reduced-motion: reduce) { body.party { animation-iteration-count: 1; } }
+    </style>
+  </head>
+  <body>
+    <h1>Light Bowling</h1>
+    <div id="middle">
+      <div id="say">This phone is your ball</div>
+      <p id="how">Hold it flat in your palm, screen up, its top toward the screen. Keep a firm grip: you'll swing it, but never let go.</p>
+    </div>
+    <form id="join">
+      <input id="name" maxlength="12" placeholder="Your name" aria-label="Your name" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" required />
+      <button>Join</button>
+    </form>
+    <div id="buttons"></div>
+    <div id="link"></div>
+    <div id="sleepy" class="hidden">This phone may lock by itself. Set Auto-Lock to Never while you play, and turn off Low Power Mode.</div>
+    <script>
+      // The phone as the ball: when it is its player's turn, it says how it
+      // is held about sixty times a second to the game, through the pairing
+      // relay. The game reads the swing (crates/client/src/phone.rs); this
+      // page only reports it, and shows and plays what the game says.
+      const params = new URLSearchParams(location.hash.slice(1));
+      const room = params.get("room") ?? "";
+      const relay = params.get("relay") ?? new URL("pair/", location.href).href.replace(/^http/, "ws");
+      const $ = (id) => document.getElementById(id);
+      const link = (text, how) => { $("link").textContent = text; $("link").className = how ?? ""; };
+      const see = (id, on) => $(id).classList.toggle("hidden", !on);
+
+      // A private window may refuse to keep anything.
+      const kept = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+      const keep = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+      // Known by this in the room, so a page loaded again has its seat back.
+      const mine = `bowling ${room}`;
+      const id = kept(mine) ?? Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+      keep(mine, id);
+      $("name").value = kept("bowling name") ?? "";
+
+      let socket = null;
+      let tries = 0;
+      let batch = [];
+      let moves = false;
+      // Which loading of this page it is: the game listens to a new one afresh.
+      const page = Math.random();
+      const here = () => send({ page, name: $("name").value });
+
+      // Straight to the game, when both are on one network: far quicker than
+      // by way of the relay, which still carries the rest.
+      let peer = null;
+      let direct = null;
+
+      function undirect() {
+        peer?.close();
+        peer = direct = null;
+      }
+
+      async function answer(offer) {
+        undirect();
+        if (!("RTCPeerConnection" in window)) return;
+        const mine = peer = new RTCPeerConnection();
+        mine.ondatachannel = ({ channel }) => {
+          channel.onopen = () => { if (peer === mine) direct = channel; };
+          channel.onclose = () => { if (direct === channel) direct = null; };
+          channel.onmessage = heard;
+        };
+        mine.onicegatheringstatechange = () => {
+          if (mine.iceGatheringState === "complete" && mine.localDescription) send({ answer: mine.localDescription.sdp });
+        };
+        try {
+          await mine.setRemoteDescription({ type: "offer", sdp: offer });
+          await mine.setLocalDescription(await mine.createAnswer());
+        } catch { if (peer === mine) undirect(); }
+      }
+
+      // The quickest way there is.
+      function quick(message) {
+        if (direct?.readyState === "open") direct.send(JSON.stringify(message));
+        else send(message);
+      }
+
+      function send(message) {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+      }
+
+      function heard(e) {
+        let m;
+        try { m = JSON.parse(e.data); } catch { return; }
+        // Out of sight, the page hears pings but not the sensors.
+        if ("ping" in m && !document.hidden) quick({ pong: m.ping });
+        return m;
+      }
+
+      function connect() {
+        link("Connecting…");
+        socket = new WebSocket(`${relay.replace(/\/?$/, "/")}${room}?role=phone&id=${id}`);
+        socket.onopen = () => { tries = 0; link("Waiting for the game…"); here(); };
+        socket.onmessage = (e) => {
+          const m = heard(e);
+          if (!m) return;
+          if (typeof m.offer === "string") answer(m.offer);
+          if (m.undirect) undirect();
+          if (m.peer === "joined") { link("Connected"); here(); }
+          if (m.peer === "left") { moves = false; link("The game has gone. Is its page still open?", "off"); }
+          if (m.show) show(m.show);
+          if (typeof m.cue === "string") cue(m.cue);
+        };
+        socket.onclose = (e) => {
+          moves = false;
+          if (e.code === 4000) { link("You are playing on another page of this phone.", "off"); return; }
+          if (e.code === 4002) { link("Too many phones have joined. Reload this page to try again.", "off"); return; }
+          link("Lost the game. Reconnecting…", "off");
+          tries += 1;
+          setTimeout(connect, Math.min(500 * 2 ** tries, 8000));
+        };
+      }
+
+      const LABELS = { start: "Start", five: "5 frames", ten: "10 frames", skip: "Skip them", again: "Play again", lobby: "End game", record: "Record moves" };
+      const HALF = ["five", "ten"];
+      const LOUD = ["start", "skip", "again"];
+
+      let buttons = "";
+      function show(s) {
+        moves = s.moves;
+        document.body.dataset.place = s.place;
+        document.body.dataset.moves = s.moves;
+        $("say").textContent = s.title;
+        $("how").textContent = s.line;
+        see("join", s.nameless);
+        link("Connected");
+        // Left alone unless they change, so that a tap is never lost.
+        const now = JSON.stringify([s.buttons, s.frames, s.over]);
+        if (now === buttons) return;
+        buttons = now;
+        $("buttons").replaceChildren(...s.buttons.map((name) => {
+          const b = document.createElement("button");
+          b.textContent = name === "lobby" && s.over ? "Change players" : LABELS[name];
+          b.dataset.do = name;
+          b.className = [LOUD.includes(name) ? "" : "quiet", HALF.includes(name) ? "half" : ""].join(" ");
+          if (HALF.includes(name)) b.setAttribute("aria-pressed", (name === "five") === (s.frames === 5));
+          b.onclick = () => {
+            // It ends for everyone, so it takes a second tap.
+            if (name === "lobby" && !s.over && !b.dataset.sure) {
+              b.dataset.sure = "yes";
+              b.textContent = "Tap again to end it for everyone";
+              setTimeout(() => { delete b.dataset.sure; b.textContent = LABELS.lobby; }, 3000);
+              return;
+            }
+            send({ do: name });
+          };
+          return b;
+        }));
+      }
+
+      // Sound stands in for the buzz an iPhone won't make for a web page.
+      let audio = null;
+      let hiss = null;
+      function wake() {
+        audio ??= new (window.AudioContext ?? window.webkitAudioContext)();
+        audio.resume();
+        if (hiss) return;
+        hiss = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+        const data = hiss.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      }
+      // [what, from Hz, to Hz, starts, lasts, how loud]
+      const SOUNDS = {
+        turn: [["triangle", 523, 523, 0, 0.16, 0.5], ["triangle", 784, 784, 0.14, 0.3, 0.5]],
+        ready: [["triangle", 1047, 1047, 0, 0.12, 0.4]],
+        release: [["noise", 500, 1800, 0, 0.3, 0.5], ["sine", 130, 60, 0, 0.2, 0.7]],
+        gutter: [["triangle", 233, 196, 0, 0.5, 0.4]],
+        fell: [["triangle", 440, 440, 0, 0.14, 0.3]],
+        strike: [["triangle", 523, 523, 0, 0.2, 0.5], ["triangle", 659, 659, 0.12, 0.2, 0.5], ["triangle", 784, 784, 0.24, 0.2, 0.5], ["triangle", 1047, 1047, 0.36, 0.7, 0.5]],
+        spare: [["triangle", 587, 587, 0, 0.18, 0.5], ["triangle", 880, 880, 0.14, 0.6, 0.5]],
+        over: [["triangle", 523, 523, 0, 0.3, 0.5], ["triangle", 698, 698, 0.25, 0.3, 0.5], ["triangle", 1047, 1047, 0.5, 0.9, 0.5]],
+      };
+      function cue(name) {
+        const flash = { turn: "flash", strike: "party", spare: "party" }[name];
+        if (flash) {
+          document.body.classList.remove("flash", "party");
+          void document.body.offsetWidth;
+          document.body.classList.add(flash);
+        }
+        navigator.vibrate?.({ turn: [60, 60, 60], ready: 25, release: 50, pins: 40, strike: [80, 50, 80, 50, 160], spare: [80, 50, 120] }[name] ?? 0);
+        if (audio?.state !== "running") return;
+        for (const [what, from, to, starts, lasts, loud] of SOUNDS[name] ?? []) {
+          const at = audio.currentTime + starts;
+          const gain = audio.createGain();
+          gain.gain.setValueAtTime(loud, at);
+          gain.gain.exponentialRampToValueAtTime(0.001, at + lasts);
+          gain.connect(audio.destination);
+          let source;
+          if (what === "noise") {
+            source = audio.createBufferSource();
+            source.buffer = hiss;
+            const band = audio.createBiquadFilter();
+            band.type = "bandpass";
+            band.frequency.setValueAtTime(from, at);
+            band.frequency.linearRampToValueAtTime(to, at + lasts);
+            source.connect(band).connect(gain);
+          } else {
+            source = audio.createOscillator();
+            source.type = what;
+            source.frequency.setValueAtTime(from, at);
+            source.frequency.exponentialRampToValueAtTime(to, at + lasts);
+            source.connect(gain);
+          }
+          source.start(at);
+          source.stop(at + lasts);
+        }
+      }
+
+      const round = (n, by) => Math.round((n ?? 0) * by) / by;
+      let pushed = [0, 0, 0];
+      function moved(e) {
+        const a = e.acceleration;
+        if (a) pushed = [round(a.x, 100), round(a.y, 100), round(a.z, 100)];
+      }
+      function turned(e) {
+        if (!moves) { batch = []; return; }
+        if (e.alpha === null || e.beta === null) return;
+        batch.push([round(e.timeStamp / 1000, 1e4), round(e.alpha, 100), round(e.beta, 100), round(e.gamma, 100), ...pushed]);
+        if (batch.length >= (direct?.readyState === "open" ? 1 : 2)) {
+          quick({ r: batch });
+          batch = [];
+        }
+      }
+
+      // Keeps the screen on, and says so if it can't be kept.
+      let lock = null;
+      async function awake() {
+        if (lock && !lock.released) return;
+        try { lock = await navigator.wakeLock.request("screen"); } catch { lock = null; }
+        see("sleepy", lock === null && !document.hidden);
+      }
+      // A browser may only allow it straight after a touch.
+      document.addEventListener("click", () => { if (socket) { awake(); wake(); } });
+      // The browser lets the screen sleep again once the page is hidden.
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && socket) awake();
+      });
+
+      $("join").onsubmit = (e) => e.preventDefault();
+      // On the tap itself, not the submit: iOS is asked for motion here. The
+      // keyboard's Go taps it too.
+      $("join").querySelector("button").onclick = async () => {
+        const say = (text, how) => { $("say").textContent = text; $("how").textContent = how ?? ""; };
+        if (!room) return say("Scan the code on the game's screen to join");
+        $("name").value = $("name").value.trim();
+        if (!$("name").value) return $("name").focus();
+        keep("bowling name", $("name").value);
+        $("name").blur();
+        if (socket) return here();
+        // iOS asks once, and only from a tap.
+        const asks = [window.DeviceMotionEvent, window.DeviceOrientationEvent]
+          .filter((kind) => typeof kind?.requestPermission === "function")
+          .map((kind) => kind.requestPermission());
+        const said = await Promise.all(asks).catch(() => ["denied"]);
+        if (said.some((s) => s !== "granted")) return say("Motion must be allowed", "Reload this page, tap Join, and tap Allow.");
+        if (!("DeviceOrientationEvent" in window)) return say("This phone can't tell how it is held");
+        window.addEventListener("devicemotion", moved);
+        window.addEventListener("deviceorientation", turned);
+        see("join", false);
+        say("Finding the game…");
+        connect();
+        awake();
+        wake();
+      };
+    </script>
+  </body>
+</html>

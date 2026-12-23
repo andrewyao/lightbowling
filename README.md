@@ -1,0 +1,62 @@
+# Light Bowling
+
+First-person bowling on a big screen, with phones as the balls. One to three
+people scan a code, type a name, and swing.
+
+## Play
+
+1. Open the game on the television. Each player scans the code, types a name,
+   and taps **Join**.
+2. The first to join picks 5 or 10 frames. Anyone taps **Start**.
+3. On your turn, hold the phone flat in your palm, its top toward the screen.
+   Hold it still for half a second: that way is now straight down the lane.
+4. Small movements steer the arrow. When it brightens, the line is ready.
+5. Swing underarm to bowl along that line. A faster swing is a faster ball, but
+   a middling one is already the fastest. **Keep a firm grip.**
+6. Turn your wrist as you swing to hook the ball: clockwise goes right.
+
+If a bowler's phone goes quiet, the others can skip them after ten seconds. A
+phone that reloads the page has its place back.
+
+Without a phone, one can play by the keys: Left and Right aim, Q and E spin,
+and Space is held and let go to bowl.
+
+## Run it
+
+Needs Rust, [trunk](https://trunkrs.dev), Node, and
+[just](https://just.systems).
+
+    just serve       # the page, at http://127.0.0.1:8080
+    just relay-dev   # the pairing relay, in another terminal
+
+A phone's motion sensors want https, so to try it with real phones put one
+https tunnel in front of port 8080, and open the tunnel's address on the
+television. The relay is reached through it too.
+
+    just check       # format, tests, lints, and the web build
+    just scenes      # stills of every state, to target/scenes
+    just tally       # how often made-up bowlers strike
+    just play        # plays it in Chrome with three made-up phones
+
+## Tune the swing
+
+**Record moves**, on a phone in the lobby, asks for one movement after another
+and saves them on the television as `lightbowling-moves.csv`. `just swings FILE`
+says what the game makes of each. The thresholds are at the top of
+`crates/client/src/phone.rs`.
+
+## Deploy
+
+`just relay` deploys the pairing relay to Cloudflare. `scripts/deploy-web.sh`
+builds the page into a checkout of the andrewyao.app site, to be reviewed and
+pushed there.
+
+## How it is laid out
+
+- `crates/game`: the scoring, the turns, and the lane, whose pins are real
+  bodies knocked about by [Rapier](https://rapier.rs). No drawing.
+- `crates/art`: the models, made by `scripts/bake-models.sh`.
+- `crates/client`: the picture and the sound, which also build natively, and
+  the web page round them. `phone.rs` turns a phone's readings into a throw.
+- `relay`: a Cloudflare Worker that passes messages between a game and its
+  phones. They talk directly instead when they share a network.

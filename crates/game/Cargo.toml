@@ -1,0 +1,15 @@
+[package]
+name = "game"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+glam.workspace = true
+lightmath.workspace = true
+rapier3d = { version = "0.36.1" }
+
+[lints]
+workspace = true
