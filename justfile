@@ -48,7 +48,7 @@ tally:
 # Needs `just serve`, `just relay-dev`, and PLAYWRIGHT set to a
 # playwright-core.
 [parallel]
-play mode="webgpu": (play-part mode "party") (play-part mode "alone") (play-part mode "lost") (play-part mode "keys")
+play mode="webgpu": (play-part mode "party") (play-part mode "alone") (play-part mode "shared") (play-part mode "lost") (play-part mode "keys")
 
 play-part mode part:
     CHANNEL=chrome node scripts/play.mjs target/play {{mode}} {{part}}

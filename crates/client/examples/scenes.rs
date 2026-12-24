@@ -85,7 +85,7 @@ fn main() {
 
     let strike = (0..90)
         .map(|i| Throw::new(0.001 + i as f32 * 0.0001, 0.6, 0.0))
-        .find(|t| Roll::new(*t, &rack()).finish().fell == 10)
+        .find(|t| Roll::new(*t, &rack(), false).finish().fell == 10)
         .expect("the pocket strikes");
     s.throw(strike);
     run(&mut s, 0.25);
@@ -104,6 +104,17 @@ fn main() {
     run(&mut s, 1.1);
     shoot("6-strike-b", &s);
 
+    let mut s = fresh(2);
+    if let Some(g) = &mut s.game {
+        g.set_rails(0, true);
+    }
+    s.held.ready = true;
+    run(&mut s, 1.5);
+    shoot("9-bumpers", &s);
+    s.throw(Throw::new(0.05, 0.6, 0.0));
+    rolled(&mut s, 8.7);
+    shoot("9-bumpers-b", &s);
+
     // Some pins left, cleared round, and picked off.
     let mut s = fresh(1);
     s.throw(Throw::new(0.021, 0.6, 0.0));
@@ -117,7 +128,7 @@ fn main() {
     let left = s.game.as_ref().map(|g| g.pins().to_vec()).expect("a game");
     let spare = (-200..200)
         .map(|i| Throw::new(i as f32 * 0.0002, 0.6, 0.0))
-        .find(|t| Roll::new(*t, &left).finish().left.is_empty())
+        .find(|t| Roll::new(*t, &left, false).finish().left.is_empty())
         .expect("it can be picked up");
     s.throw(spare);
     until(&mut s, |p| matches!(p, Phase::Celebrating(_)));

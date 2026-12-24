@@ -18,6 +18,7 @@ pub enum Cue {
     Ready,
     Release,
     Gutter,
+    Rail,
     Pins,
     Pin,
     Pit,
@@ -68,6 +69,8 @@ pub struct Session {
     pub sure: f32,
     /// How the ball is drawn back, easing after `held`.
     pub back: f32,
+    /// How far up the bumpers are, from 0 to 1.
+    pub rails: f32,
     was_ready: bool,
 }
 
@@ -87,6 +90,7 @@ impl Session {
             camera: Camera::idle(0.0),
             sure: 0.0,
             back: 0.0,
+            rails: 0.0,
             was_ready: false,
         }
     }
@@ -165,6 +169,11 @@ impl Session {
         self.sure += (f32::from(ready) - self.sure) * ease(0.14);
         let back = if aiming { self.held.back } else { 0.0 };
         self.back += (back - self.back) * ease(0.035);
+        let rails = self
+            .game
+            .as_ref()
+            .is_some_and(|g| g.players()[g.bowler()].rails);
+        self.rails += (f32::from(rails) - self.rails) * ease(0.18);
         match &self.game {
             None => self.camera = Camera::idle(self.seconds as f32),
             Some(game) => {
@@ -184,6 +193,7 @@ impl Session {
             Event::Hit(Hit::Pins) => Cue::Pins,
             Event::Hit(Hit::Pin) => Cue::Pin,
             Event::Hit(Hit::Gutter) => Cue::Gutter,
+            Event::Hit(Hit::Rail) => Cue::Rail,
             Event::Hit(Hit::Pit) => Cue::Pit,
             Event::Fell(_) => Cue::Fell,
             Event::Marked(mark) => {
@@ -294,7 +304,7 @@ mod tests {
     fn striking() -> Throw {
         (0..60)
             .map(|i| Throw::new(0.002 + i as f32 * 0.0001, 0.6, 0.0))
-            .find(|t| Roll::new(*t, &rack()).finish().fell == 10)
+            .find(|t| Roll::new(*t, &rack(), false).finish().fell == 10)
             .expect("the pocket strikes")
     }
 

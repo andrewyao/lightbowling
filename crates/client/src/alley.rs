@@ -5,7 +5,10 @@
 //! The renderer's ground lies flat at its y = 0, so the alley is built `UP`
 //! above it, to leave room beneath.
 
-use game::lane::{BALL, Body, END, GUTTER, GUTTER_DEEP, HALF, HEAD, PIT_BACK, PIT_DEEP};
+use game::lane::{
+    BALL, Body, END, GUTTER, GUTTER_DEEP, HALF, HEAD, PIT_BACK, PIT_DEEP, RAIL, RAIL_END,
+    RAIL_THICK,
+};
 use glam::{Mat4, Quat, Vec3};
 use lightrender::{Environment, Grade, Instance, Material, Placed, PointLight, Shape, Veil};
 
@@ -27,6 +30,7 @@ const OPENS: f32 = 0.92;
 const ARCHES: usize = 9;
 
 const NIGHT: [f32; 3] = [0.075, 0.055, 0.135];
+const STEEL: [f32; 3] = [0.34, 0.35, 0.42];
 const PANEL: [f32; 3] = [0.24, 0.19, 0.38];
 
 fn at(x: f32, y: f32, z: f32) -> Vec3 {
@@ -92,11 +96,20 @@ pub fn lights(party: &Party, seconds: f32) -> Vec<PointLight> {
 pub fn standing(party: &Party, seconds: f32, out: &mut Vec<Instance>) {
     for side in [-1.0f32, 1.0] {
         let x = side * WALL;
-        out.push(block(
-            [x, 0.0, BACK],
-            [x + side * 0.1, TALL, PIT_BACK],
-            PANEL,
-        ));
+        out.push(
+            block([x, 0.0, BACK], [x + side * 0.1, TALL, PIT_BACK], PANEL)
+                .with_material(Material::Plaster),
+        );
+        for (bottom, top, depth, color) in [
+            (0.0, 0.68, 0.065, NIGHT),
+            (0.68, 0.72, 0.085, STEEL),
+            (2.42, 2.47, 0.06, STEEL),
+        ] {
+            out.push(
+                block([x, bottom, BACK], [x - side * depth, top, FRONT], color)
+                    .with_material(Material::Metal),
+            );
+        }
     }
     // Lit, though barely, so that it casts no shadow on all below.
     out.push(
@@ -108,7 +121,40 @@ pub fn standing(party: &Party, seconds: f32, out: &mut Vec<Instance>) {
         let z = 1.2 + share * (FRONT - 2.4);
         let (color, bright) = party.arch(share, seconds);
         let color = dim(color, bright);
-        let (w, h, cut) = (WALL - 0.05, TALL - 0.06, 0.55);
+        let (w, h, cut) = (WALL - 0.115, TALL - 0.06, 0.55);
+        // Recessed wall panels and paired ceiling luminaires between arches.
+        if i > 0 {
+            let bay = (FRONT - 2.4) / (ARCHES - 1) as f32;
+            let mid = z - bay * 0.5;
+            for side in [-1.0, 1.0] {
+                let x = side * WALL;
+                out.push(
+                    block(
+                        [x, 0.78, z - bay + 0.09],
+                        [x - side * 0.035, 2.36, z - 0.09],
+                        [0.16, 0.14, 0.26],
+                    )
+                    .with_material(Material::Fabric),
+                );
+                let lamp = side * 1.46;
+                out.push(
+                    block(
+                        [lamp - 0.115, TALL - 0.065, mid - 0.64],
+                        [lamp + 0.115, TALL, mid + 0.64],
+                        NIGHT,
+                    )
+                    .with_material(Material::Glow),
+                );
+                out.push(
+                    block(
+                        [lamp - 0.075, TALL - 0.074, mid - 0.58],
+                        [lamp + 0.075, TALL - 0.065, mid + 0.58],
+                        mix(color, [0.56, 0.54, 0.50], 0.82),
+                    )
+                    .with_material(Material::Glow),
+                );
+            }
+        }
         let points = [
             at(w, 0.02, z),
             at(w, h - cut, z),
@@ -148,6 +194,40 @@ pub fn standing(party: &Party, seconds: f32, out: &mut Vec<Instance>) {
     }
     for lane in [-1.0, 0.0, 1.0] {
         let x = lane * APART;
+        // Numbered masking panels and the rubber curtain behind the rack.
+        out.push(
+            block(
+                [x - APART * 0.49, OPENS + 0.05, FRONT - 0.035],
+                [x + APART * 0.49, OPENS + 0.36, FRONT],
+                NIGHT,
+            )
+            .with_material(Material::Metal),
+        );
+        let number = if lane > 0.0 {
+            "1"
+        } else if lane < 0.0 {
+            "3"
+        } else {
+            "2"
+        };
+        sign::write(
+            number,
+            at(x, OPENS + 0.205, FRONT - 0.065),
+            0.21,
+            [0.85, 0.82, 0.72],
+            out,
+        );
+        for i in -4..=4 {
+            let centre = x + i as f32 * 0.17;
+            out.push(
+                block(
+                    [centre - 0.083, 0.04, PIT_BACK - 0.21],
+                    [centre + 0.083, OPENS, PIT_BACK - 0.15],
+                    [0.045, 0.04, 0.065],
+                )
+                .with_material(Material::Fabric),
+            );
+        }
         // A lamp behind the front, over the pins.
         out.push(
             block(
@@ -181,11 +261,39 @@ pub fn lying(party: &Party, seconds: f32, out: &mut Vec<Instance>) {
         let x = lane * APART;
         for side in [-1.0f32, 1.0] {
             let (inner, outer) = (x + side * HALF, x + side * (HALF + GUTTER));
-            out.push(block(
-                [inner, -GUTTER_DEEP - 0.02, 0.0],
-                [outer, -GUTTER_DEEP, END],
-                [0.13, 0.12, 0.20],
-            ));
+            // Form the trough from overlapping strips tangent to a half ellipse.
+            let rim = |i: usize| {
+                let angle = std::f32::consts::PI * i as f32 / 8.0;
+                at(
+                    inner + side * GUTTER * 0.5 * (1.0 - angle.cos()),
+                    -0.006 - GUTTER_DEEP * angle.sin(),
+                    END * 0.5,
+                )
+            };
+            for i in 0..8 {
+                let (a, b) = (rim(i), rim(i + 1));
+                let d = b - a;
+                let mut strip = Instance::new(
+                    Shape::Box,
+                    Vec3::ZERO,
+                    Vec3::new(d.length() + 0.002, 0.009, END),
+                    0.0,
+                    STEEL,
+                )
+                .with_material(Material::Metal);
+                strip.model = Mat4::from_translation((a + b) * 0.5)
+                    * Mat4::from_rotation_z((d.y * side).atan2(d.x.abs()))
+                    * strip.model;
+                out.push(strip);
+            }
+            out.push(
+                block(
+                    [inner, -GUTTER_DEEP, 0.0],
+                    [inner - side * 0.005, 0.0, END],
+                    [0.32, 0.18, 0.09],
+                )
+                .with_material(Material::Wood),
+            );
             // The strip of wood between one lane's gutter and the next's.
             out.push(block(
                 [outer, -GUTTER_DEEP, 0.0],
@@ -280,7 +388,8 @@ pub fn boards(party: &Party, seconds: f32, quality: Quality, out: &mut Vec<Veil>
     let through = if quality == Quality::Low { 1.0 } else { 0.80 };
     let count = if quality == Quality::High { 39 } else { 20 };
     let vary = |i: usize, j: usize| {
-        let n = (i as u32 * 7 + j as u32 * 131 + 5).wrapping_mul(2_654_435_761);
+        let seed = (i as u32 * 7 + j as u32 * 131 + 5).wrapping_mul(2_654_435_761);
+        let n = (seed ^ (seed >> 16)).wrapping_mul(0x85eb_ca6b);
         f32::from((n >> 24) as u8) / 255.0
     };
     // The floor the bowler stands on.
@@ -292,24 +401,53 @@ pub fn boards(party: &Party, seconds: f32, quality: Quality, out: &mut Vec<Veil>
     }
     for lane in [-1.0, 0.0, 1.0] {
         let own = lane == 0.0;
-        let count = if own { count } else { 8 };
-        let lit = if own { 1.0 } else { 0.5 };
+        let count = if own { count } else { 16 };
+        let lit = if own { 1.0 } else { 0.58 };
         for j in 0..LENGTHS {
             let share = |n: usize| n as f32 / LENGTHS as f32;
-            let z = [share(j) * END, share(j + 1) * END];
+            let depth = share(j + 1) * END;
             // The arches overhead tint it, and the lamp over the pins
             // lights its end.
             let (tint, bright) = party.arch(share(j), seconds);
-            let lamp = ((z[1] - (HEAD - 5.0)) / 5.0).clamp(0.0, 1.0);
+            let lamp = ((depth - (HEAD - 5.0)) / 5.0).clamp(0.0, 1.0);
             let lamp = lamp * lamp;
             for i in 0..count {
                 let x =
                     [i, i + 1].map(|n| lane * APART - HALF + n as f32 / count as f32 * 2.0 * HALF);
-                let shade = lit * (0.82 + 0.30 * vary(i, 0) + 0.06 * vary(i, j / 3 + 9));
-                let wood = mix([0.36, 0.215, 0.15], [0.60, 0.43, 0.30], lamp);
-                let glow = dim(tint, 0.16 * bright);
+                // Offset cross-board transitions to avoid bands across the lane.
+                let z = [j, j + 1].map(|n| {
+                    if n == 0 || n == LENGTHS {
+                        share(n) * END
+                    } else {
+                        (share(n) + (vary(i, 5) - 0.5) / LENGTHS as f32) * END
+                    }
+                });
+                let joint = (j + i % 4) / 4;
+                let edge = if i == 0 || i + 1 == count { 0.78 } else { 1.0 };
+                let shade = lit * edge * (0.76 + 0.26 * vary(i, 0) + 0.20 * vary(i, joint + 9));
+                let wood = mix([0.49, 0.295, 0.145], [0.69, 0.49, 0.29], lamp);
+                let glow = dim(tint, 0.12 * bright);
                 let c = [0, 1, 2].map(|k| (wood[k] * shade + glow[k]).min(1.0));
                 patch(x, z, 0.0, [c[0], c[1], c[2], through], out);
+            }
+        }
+        // Tapered grain follows the boards beneath the aiming inlays.
+        if own && quality == Quality::High {
+            let width = 2.0 * HALF / count as f32;
+            for i in 0..count {
+                for j in 0..22 {
+                    let x = -HALF + width * (i as f32 + 0.14 + 0.70 * vary(i, j + 40));
+                    let z = (j as f32 + vary(i, j + 70)) * END / 22.0;
+                    let end = (z + 0.35 + vary(i, j + 100)).min(END);
+                    out.push(Veil {
+                        corners: [
+                            at(x - 0.002, 0.0005, z),
+                            at(x + 0.002, 0.0005, z),
+                            at(x + 0.005 * vary(i, j), 0.0005, end),
+                        ],
+                        color: [0.13, 0.055, 0.02, 0.13],
+                    });
+                }
             }
         }
         marks(lane * APART, lit, out);
@@ -409,6 +547,30 @@ pub fn arrow(angle: f32, sure: f32, color: [f32; 3], seconds: f32, out: &mut Vec
         [color[0], color[1], color[2], strong * 0.45],
         out,
     );
+}
+
+/// The bumpers, `up` from 0, down in the gutters, to 1.
+pub fn rails(up: f32, color: [f32; 3], out: &mut Vec<Instance>) {
+    const HIGH: f32 = 0.17;
+    if up < 0.02 {
+        return;
+    }
+    let top = HIGH * up - GUTTER_DEEP * (1.0 - up);
+    for side in [-1.0f32, 1.0] {
+        let (inner, outer) = (side * RAIL, side * (RAIL + RAIL_THICK));
+        out.push(block(
+            [inner, -GUTTER_DEEP, 0.1],
+            [outer, top, RAIL_END],
+            mix(PANEL, color, 0.25),
+        ));
+        let middle = (inner + outer) / 2.0;
+        out.push(sign::tube(
+            at(middle, top, 0.1),
+            at(middle, top, RAIL_END),
+            RAIL_THICK * 0.8,
+            dim(color, 0.75),
+        ));
+    }
 }
 
 /// The bar that clears the pins, its front at `z`, `up` off the lane.

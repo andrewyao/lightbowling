@@ -32,6 +32,9 @@ const QUIET: u32 = 3;
 /// before its bowler may be passed over.
 const LEAVES: f64 = 15.0;
 const SKIPS: f64 = 10.0;
+/// Seconds a shared phone is let alone once it is taken: the hand that tapped
+/// it has yet to hold it out.
+const TAKES: f64 = 1.0;
 /// Seconds Space is held for the hardest ball the keys bowl.
 const WINDS: f32 = 1.1;
 
@@ -50,6 +53,8 @@ struct Conn {
     unanswered: u32,
     /// When it last answered.
     answered: f64,
+    /// When one of those who share it last took it.
+    taken: f64,
     /// What it was last told to show.
     told: String,
 }
@@ -66,6 +71,7 @@ impl Conn {
             pinged: f64::NEG_INFINITY,
             unanswered: 0,
             answered: now,
+            taken: f64::NEG_INFINITY,
             told: String::new(),
         }
     }
@@ -97,8 +103,9 @@ struct App {
     conns: Vec<Conn>,
     lobby: Lobby,
     mixer: Mixer,
-    /// The keys, when they bowl.
+    /// The keys, when they bowl, and whether with bumpers.
     keys: Option<Keys>,
+    keys_bumpers: bool,
     last: f64,
     /// The phone being recorded, and what of it.
     recording: Option<(String, Recording)>,
@@ -203,6 +210,7 @@ async fn run() -> Result<(), String> {
         lobby: Lobby::default(),
         mixer: Mixer::new("lightbowling"),
         keys: None,
+        keys_bumpers: false,
         last: wall(),
         recording: None,
         shown: Vec::new(),
@@ -293,6 +301,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             Some("keys") => app.start_keys(),
             // Beside the code, for whoever plays by the keys.
             Some("five") if app.lobby.seats().is_empty() => app.lobby.length = Length::Five,
+            Some("bumpers") => app.keys_bumpers = !app.keys_bumpers,
             Some("ten") if app.lobby.seats().is_empty() => app.lobby.length = Length::Ten,
             _ => {}
         }
@@ -339,13 +348,14 @@ impl App {
         self.tell(now);
     }
 
-    /// Lets the phone at `whose` place feel `cue`; all of them, that it is
-    /// over.
+    /// Lets the phone of the player at `whose` place feel `cue`; all of
+    /// them, that it is over.
     fn cue(&self, cue: Cue, whose: usize) {
-        for (place, seat) in self.lobby.seats().iter().enumerate() {
-            if self.keys.is_none() && (place == whose || cue == Cue::Over) {
-                let message = format!(r#"{{"cue":"{}"}}"#, name(cue));
-                self.relay.send(&seat.id, &message);
+        let message = format!(r#"{{"cue":"{}"}}"#, name(cue));
+        for id in self.conns.iter().map(|c| c.way.id()) {
+            let over = cue == Cue::Over && self.lobby.place(id).is_some();
+            if self.keys.is_none() && (over || self.lobby.owns(id, whose)) {
+                self.relay.send(id, &message);
             }
         }
     }
@@ -374,6 +384,7 @@ impl App {
     /// Hears the phones, and bowls as the bowler's swings.
     fn hear(&mut self, now: f64) {
         let mut tapped = Vec::new();
+        let mut added = Vec::new();
         for heard in self.relay.poll(now) {
             let (id, said) = match heard {
                 Heard::From(id, said) => (id, said),
@@ -431,6 +442,7 @@ impl App {
                     }
                 }
                 Said::Tapped(button) => tapped.push((i, button)),
+                Said::Adds(name) => added.push((i, name)),
             }
         }
         for conn in &mut self.conns {
@@ -446,6 +458,11 @@ impl App {
         }
         for (i, button) in tapped {
             self.tapped(i, button, now);
+        }
+        for (i, name) in added {
+            if self.has(i, Button::Add, now) {
+                self.lobby.add(self.conns[i].way.id(), &name);
+            }
         }
         if self
             .recording
@@ -482,6 +499,9 @@ impl App {
             return Bowler::Keys;
         }
         match self.bowling() {
+            Some(c) if c.there() && self.lobby.awaits_phone(self.session.bowler()) => {
+                Bowler::Awaiting
+            }
             Some(c) if c.there() => Bowler::Phone(c.phone.hint()),
             Some(c) => Bowler::Quiet(now - c.answered > SKIPS),
             None => Bowler::Quiet(true),
@@ -494,20 +514,42 @@ impl App {
         self.conns.iter().find(|c| c.way.id() == seat.id)
     }
 
+    /// Whether phone `i` has `button` now.
+    fn has(&self, i: usize, button: Button, now: f64) -> bool {
+        let id = self.conns[i].way.id();
+        let page = || say::phone(&self.session, &self.lobby, id, self.bowler(now));
+        self.lobby.place(id).is_some()
+            && self.keys.is_none()
+            && self.recording.is_none()
+            && page().buttons.contains(&button)
+    }
+
     /// Does what the button of phone `i` says, if it has that button now.
     fn tapped(&mut self, i: usize, button: Button, now: f64) {
-        let id = self.conns[i].way.id().to_owned();
-        let Some(place) = self.lobby.place(&id) else {
-            return;
-        };
-        let page = say::phone(&self.session, &self.lobby, place, self.bowler(now));
-        if self.keys.is_some() || self.recording.is_some() || !page.buttons.contains(&button) {
+        if !self.has(i, button, now) {
             return;
         }
         match button {
-            Button::Start => self.start(self.lobby.names()),
+            Button::Start => {
+                self.lobby.forget_phones();
+                let bumpers = self.lobby.seats().iter().map(|s| s.bumpers).collect();
+                self.start(self.lobby.names(), bumpers);
+            }
             Button::Five => self.lobby.length = Length::Five,
             Button::Ten => self.lobby.length = Length::Ten,
+            // It comes with a name, by `Said::Adds`.
+            Button::Add => {}
+            Button::Remove(place) => self.lobby.remove(place),
+            Button::Mine => {
+                self.lobby.take_phone(self.session.bowler());
+                self.conns[i].taken = now;
+            }
+            Button::Bumpers(place) => {
+                let up = self.lobby.switch_bumpers(place);
+                if let Some(game) = &mut self.session.game {
+                    game.set_rails(place, up);
+                }
+            }
             Button::Skip => {
                 for cue in self.session.skip() {
                     self.mixer.play(sound::tones(cue), 1.0);
@@ -516,12 +558,18 @@ impl App {
             }
             Button::Again => self.again(),
             Button::Lobby => self.session.stop(),
-            Button::Record => self.recording = Some((id, Recording::new(now))),
+            Button::Record => {
+                let id = self.conns[i].way.id().to_owned();
+                self.recording = Some((id, Recording::new(now)));
+            }
         }
     }
 
-    fn start(&mut self, names: Vec<String>) {
-        if let Some(game) = Game::new(names, self.lobby.length) {
+    fn start(&mut self, names: Vec<String>, bumpers: Vec<bool>) {
+        if let Some(mut game) = Game::new(names, self.lobby.length) {
+            for (place, up) in bumpers.into_iter().enumerate() {
+                game.set_rails(place, up);
+            }
             self.session.start(game);
         }
     }
@@ -529,7 +577,7 @@ impl App {
     fn start_keys(&mut self) {
         if self.session.game.is_none() && self.lobby.seats().is_empty() {
             self.keys = Some(Keys::default());
-            self.start(vec!["Player 1".to_owned()]);
+            self.start(vec!["Player 1".to_owned()], vec![self.keys_bumpers]);
         }
     }
 
@@ -562,11 +610,13 @@ impl App {
             };
             return;
         }
-        let quiet = matches!(self.bowler(now), Bowler::Quiet(_));
+        let now_bowls = self.bowler(now);
+        let quiet = matches!(now_bowls, Bowler::Quiet(_));
+        let aiming = aiming && now_bowls != Bowler::Awaiting;
         let bowler = self.lobby.seats().get(self.session.bowler());
         let id = bowler.map(|s| s.id.clone()).filter(|_| aiming);
         for conn in &mut self.conns {
-            let bowls = Some(conn.way.id()) == id.as_deref();
+            let bowls = Some(conn.way.id()) == id.as_deref() && now >= conn.taken + TAKES;
             if bowls && conn.phone.is_idle() {
                 conn.phone.begin();
             } else if !bowls && !conn.phone.is_idle() {
@@ -630,7 +680,11 @@ impl App {
             .iter_mut()
             .filter(|c| c.there() && c.name.is_some())
         {
-            let place = self.lobby.place(conn.way.id());
+            let id = conn.way.id();
+            // In the colour of whoever bowls, if it is theirs.
+            let bowls = Some(self.session.bowler())
+                .filter(|&b| self.session.game.is_some() && self.lobby.owns(id, b));
+            let place = bowls.or(self.lobby.place(id));
             let mut page = match (place, conn.refused) {
                 (_, Some(why)) => say::Page {
                     words: say::refused(why),
@@ -640,24 +694,30 @@ impl App {
                     words: say::refused(Refused::Started),
                     ..Default::default()
                 },
-                (Some(place), None) => say::phone(&self.session, &self.lobby, place, bowler),
+                (Some(_), None) => say::phone(&self.session, &self.lobby, id, bowler),
                 (None, None) => continue,
             };
-            if let Some((id, (what, n, of))) = asks {
+            if let Some((recorded, (what, n, of))) = asks {
                 page.buttons.clear();
-                if id == conn.way.id() {
+                if recorded == id {
                     page.words.title = what.to_owned();
                     page.words.line = format!("Recording {n} of {of}");
                     page.moves = true;
                 }
             }
-            let buttons: Vec<String> = page.buttons.iter().map(|b| quoted(b.id())).collect();
+            let buttons: Vec<String> = page.buttons.iter().map(|b| quoted(&b.id())).collect();
+            let seats = self.lobby.seats().iter();
+            let players: Vec<String> = seats
+                .map(|s| format!(r#"{{"name":{},"bumpers":{}}}"#, quoted(&s.name), s.bumpers))
+                .collect();
             let show = format!(
-                r#"{{"show":{{"title":{},"line":{},"buttons":[{}],"frames":{},"moves":{},"place":{},"nameless":{},"over":{}}}}}"#,
+                r#"{{"show":{{"title":{},"line":{},"buttons":[{}],"frames":{},"players":[{}],"shared":{},"moves":{},"place":{},"nameless":{},"over":{}}}}}"#,
                 quoted(&page.words.title),
                 quoted(&page.words.line),
                 buttons.join(","),
                 self.lobby.length.frames(),
+                players.join(","),
+                self.lobby.places(id).count() > 1,
                 page.moves,
                 place.map_or(-1, |p| p as i32),
                 conn.refused == Some(Refused::Nameless),
@@ -748,17 +808,25 @@ impl App {
             conn.is_some_and(|c| c.there() && now - c.answered < SKIPS)
         };
         let seats = self.lobby.seats().iter();
-        let seats: Vec<(String, bool)> = seats.map(|s| (s.name.clone(), there(&s.id))).collect();
-        if self.changed("seats", &format!("{frames} {seats:?}"))
+        let seats: Vec<(String, bool, bool)> = seats
+            .map(|s| (s.name.clone(), there(&s.id), s.bumpers))
+            .collect();
+        let bumpers = self.keys_bumpers;
+        if self.changed("seats", &format!("{frames} {bumpers} {seats:?}"))
             && let Some(list) = element("seats")
         {
             list.set_text_content(None);
-            for (place, (name, there)) in seats.iter().enumerate() {
+            for (place, (name, there, bumpers)) in seats.iter().enumerate() {
                 let li = add(&list, "li", "", name);
                 attribute(li.as_ref(), "data-place", &place.to_string());
                 attribute(li.as_ref(), "data-there", &there.to_string());
+                attribute(li.as_ref(), "data-bumpers", &bumpers.to_string());
             }
-            for (id, on) in [("five", frames == 5), ("ten", frames == 10)] {
+            for (id, on) in [
+                ("five", frames == 5),
+                ("ten", frames == 10),
+                ("bumpers", bumpers),
+            ] {
                 let button = element(id).map(Element::from);
                 attribute(button.as_ref(), "aria-pressed", &on.to_string());
             }
@@ -831,6 +899,7 @@ fn name(cue: Cue) -> &'static str {
         Cue::Ready => "ready",
         Cue::Release => "release",
         Cue::Gutter => "gutter",
+        Cue::Rail => "rail",
         Cue::Pins => "pins",
         Cue::Pin => "pin",
         Cue::Pit => "pit",

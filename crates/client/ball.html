@@ -29,7 +29,7 @@
       button[aria-pressed="true"] { border-color: var(--own); color: var(--own); }
       #buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       #buttons > * { grid-column: 1 / -1; }
-      #buttons > .half { grid-column: auto; }
+      #buttons > .half { grid-column: auto; overflow-wrap: anywhere; }
       .hidden { display: none !important; }
       body.flash { animation: flash 0.6s ease-out; }
       body.party { animation: flash 0.6s ease-out 4; }
@@ -46,6 +46,11 @@
     <form id="join">
       <input id="name" maxlength="12" placeholder="Your name" aria-label="Your name" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" required />
       <button>Join</button>
+    </form>
+    <form id="add" class="hidden">
+      <input id="other" maxlength="12" placeholder="Their name" aria-label="Their name" autocomplete="off" autocapitalize="words" enterkeyhint="done" required />
+      <button>Add them</button>
+      <button type="button" class="quiet">Cancel</button>
     </form>
     <div id="buttons"></div>
     <div id="link"></div>
@@ -149,11 +154,38 @@
         };
       }
 
-      const LABELS = { start: "Start", five: "5 frames", ten: "10 frames", skip: "Skip them", again: "Play again", lobby: "End game", record: "Record moves" };
+      const LABELS = { start: "Start", five: "5 frames", ten: "10 frames", add: "Add a player to this phone", skip: "Skip them", again: "Play again", lobby: "End game", record: "Record moves" };
       const HALF = ["five", "ten"];
-      const LOUD = ["start", "skip", "again"];
+      const LOUD = ["start", "skip", "again", "mine"];
+
+      // What a button says that is one player's, by their place.
+      function theirs(what, place, s) {
+        const { name, bumpers } = s.players[place];
+        if (what === "remove") return `Remove ${name}`;
+        if (s.shared) return `${name}: bumpers ${bumpers ? "on" : "off"}`;
+        return bumpers ? "Bumpers are on" : "Bumpers for kids: off";
+      }
 
       let buttons = "";
+      // Whether the name of another player is being typed.
+      let adding = false;
+      function add(on) {
+        adding = on;
+        see("add", on);
+        see("buttons", !on);
+        $("other").value = "";
+        if (on) $("other").focus();
+        else $("other").blur();
+      }
+      $("add").onsubmit = (e) => {
+        e.preventDefault();
+        const name = $("other").value.trim();
+        if (!name) return;
+        send({ add: name });
+        add(false);
+      };
+      $("add").querySelector(".quiet").onclick = () => add(false);
+
       function show(s) {
         moves = s.moves;
         document.body.dataset.place = s.place;
@@ -162,17 +194,24 @@
         $("how").textContent = s.line;
         see("join", s.nameless);
         link("Connected");
+        // The game has started, or filled up, meanwhile.
+        if (adding && !s.buttons.includes("add")) add(false);
         // Left alone unless they change, so that a tap is never lost.
-        const now = JSON.stringify([s.buttons, s.frames, s.over]);
+        const now = JSON.stringify([s.buttons, s.frames, s.players, s.shared, s.place, s.over]);
         if (now === buttons) return;
         buttons = now;
-        $("buttons").replaceChildren(...s.buttons.map((name) => {
+        $("buttons").replaceChildren(...s.buttons.map((id) => {
+          const [name, place] = id.split(" ");
           const b = document.createElement("button");
           b.textContent = name === "lobby" && s.over ? "Change players" : LABELS[name];
-          b.dataset.do = name;
-          b.className = [LOUD.includes(name) ? "" : "quiet", HALF.includes(name) ? "half" : ""].join(" ");
+          b.dataset.do = id;
+          b.className = [LOUD.includes(name) ? "" : "quiet", HALF.includes(name) || name === "remove" || s.buttons.includes(`remove ${place}`) ? "half" : ""].join(" ");
           if (HALF.includes(name)) b.setAttribute("aria-pressed", (name === "five") === (s.frames === 5));
+          if (place) b.textContent = theirs(name, place, s);
+          if (name === "bumpers") b.setAttribute("aria-pressed", s.players[place].bumpers);
+          if (name === "mine") b.textContent = `I'm ${s.players[s.place].name}`;
           b.onclick = () => {
+            if (name === "add") return add(true);
             // It ends for everyone, so it takes a second tap.
             if (name === "lobby" && !s.over && !b.dataset.sure) {
               b.dataset.sure = "yes";
@@ -180,7 +219,7 @@
               setTimeout(() => { delete b.dataset.sure; b.textContent = LABELS.lobby; }, 3000);
               return;
             }
-            send({ do: name });
+            send({ do: id });
           };
           return b;
         }));
@@ -202,6 +241,7 @@
         turn: [["triangle", 523, 523, 0, 0.16, 0.5], ["triangle", 784, 784, 0.14, 0.3, 0.5]],
         ready: [["triangle", 1047, 1047, 0, 0.12, 0.4]],
         release: [["noise", 500, 1800, 0, 0.3, 0.5], ["sine", 130, 60, 0, 0.2, 0.7]],
+        rail: [["triangle", 392, 523, 0, 0.14, 0.5]],
         gutter: [["triangle", 233, 196, 0, 0.5, 0.4]],
         fell: [["triangle", 440, 440, 0, 0.14, 0.3]],
         strike: [["triangle", 523, 523, 0, 0.2, 0.5], ["triangle", 659, 659, 0.12, 0.2, 0.5], ["triangle", 784, 784, 0.24, 0.2, 0.5], ["triangle", 1047, 1047, 0.36, 0.7, 0.5]],
@@ -215,7 +255,7 @@
           void document.body.offsetWidth;
           document.body.classList.add(flash);
         }
-        navigator.vibrate?.({ turn: [60, 60, 60], ready: 25, release: 50, pins: 40, strike: [80, 50, 80, 50, 160], spare: [80, 50, 120] }[name] ?? 0);
+        navigator.vibrate?.({ turn: [60, 60, 60], ready: 25, release: 50, rail: 30, pins: 40, strike: [80, 50, 80, 50, 160], spare: [80, 50, 120] }[name] ?? 0);
         if (audio?.state !== "running") return;
         for (const [what, from, to, starts, lasts, loud] of SOUNDS[name] ?? []) {
           const at = audio.currentTime + starts;

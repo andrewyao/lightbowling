@@ -8,6 +8,18 @@ use lightrender::{Instance, Material, Shape};
 /// points its tube passes through.
 fn strokes(letter: char) -> &'static [&'static [[u8; 2]]] {
     match letter {
+        '1' => &[&[[0, 4], [2, 6], [2, 0]], &[[0, 0], [4, 0]]],
+        '2' => &[&[[0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [0, 0], [4, 0]]],
+        '3' => &[&[
+            [0, 6],
+            [4, 6],
+            [2, 3],
+            [3, 3],
+            [4, 2],
+            [4, 1],
+            [3, 0],
+            [0, 0],
+        ]],
         'A' => &[&[[0, 0], [2, 6], [4, 0]], &[[1, 2], [3, 2]]],
         'B' => &[
             &[[0, 0], [0, 6], [3, 6], [4, 5], [3, 3], [0, 3]],
@@ -83,7 +95,12 @@ pub fn write(word: &str, at: Vec3, high: f32, color: [f32; 3], out: &mut Vec<Ins
         for stroke in strokes(letter) {
             for ends in stroke.windows(2) {
                 let (a, b) = (place(ends[0]), place(ends[1]));
-                out.push(tube(a, b, high * 0.055, color));
+                out.push(tube(
+                    a,
+                    b,
+                    high * if letter.is_ascii_digit() { 0.10 } else { 0.055 },
+                    color,
+                ));
             }
         }
     }
@@ -108,7 +125,7 @@ mod tests {
 
     #[test]
     fn every_word_the_alley_writes_has_all_its_letters() {
-        for word in ["LIGHT BOWLING", "STRIKE", "SPARE"] {
+        for word in ["123", "LIGHT BOWLING", "STRIKE", "SPARE"] {
             for letter in word.chars().filter(|c| *c != ' ') {
                 assert!(!strokes(letter).is_empty(), "{letter}");
             }

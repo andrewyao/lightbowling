@@ -14,6 +14,15 @@ pub enum Button {
     /// A game of five frames, or of ten.
     Five,
     Ten,
+    /// Share the phone with another player, whose name the page asks for.
+    Add,
+    /// Give up the seat of the player at this place.
+    Remove(usize),
+    /// Put up, or down, what keeps the ball of the player at this place out
+    /// of the gutters.
+    Bumpers(usize),
+    /// The bowler has been handed the phone they share.
+    Mine,
     /// Pass over a bowler whose phone has gone quiet.
     Skip,
     Again,
@@ -24,27 +33,45 @@ pub enum Button {
 }
 
 impl Button {
-    pub const ALL: [Button; 7] = [
-        Button::Start,
-        Button::Five,
-        Button::Ten,
-        Button::Skip,
-        Button::Again,
-        Button::Lobby,
-        Button::Record,
-    ];
-
-    /// What the phone's page calls it.
-    pub fn id(self) -> &'static str {
-        match self {
+    /// What the phone's page calls it: a word, and whose it is if that
+    /// matters.
+    pub fn id(self) -> String {
+        let word = match self {
             Button::Start => "start",
             Button::Five => "five",
             Button::Ten => "ten",
+            Button::Add => "add",
+            Button::Remove(place) => return format!("remove {place}"),
+            Button::Bumpers(place) => return format!("bumpers {place}"),
+            Button::Mine => "mine",
             Button::Skip => "skip",
             Button::Again => "again",
             Button::Lobby => "lobby",
             Button::Record => "record",
-        }
+        };
+        word.to_owned()
+    }
+
+    /// The one the page calls `id`.
+    pub fn named(id: &str) -> Option<Button> {
+        let (word, place) = match id.split_once(' ') {
+            Some((word, place)) => (word, Some(place.parse().ok()?)),
+            None => (id, None),
+        };
+        Some(match (word, place) {
+            ("start", None) => Button::Start,
+            ("five", None) => Button::Five,
+            ("ten", None) => Button::Ten,
+            ("add", None) => Button::Add,
+            ("remove", Some(place)) => Button::Remove(place),
+            ("bumpers", Some(place)) => Button::Bumpers(place),
+            ("mine", None) => Button::Mine,
+            ("skip", None) => Button::Skip,
+            ("again", None) => Button::Again,
+            ("lobby", None) => Button::Lobby,
+            ("record", None) => Button::Record,
+            _ => return None,
+        })
     }
 }
 
@@ -77,6 +104,8 @@ pub struct Page {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Bowler {
     Phone(Hint),
+    /// By a phone they share, and have yet to be handed.
+    Awaiting,
     /// A phone that has stopped answering, and whether for long enough that
     /// they may be passed over.
     Quiet(bool),
@@ -153,6 +182,7 @@ pub fn screen(s: &Session, bowler: Bowler) -> Words {
                         "Their phone has gone quiet. Another player can skip them",
                     );
                 }
+                Bowler::Awaiting => "Take the phone, and tap the button on it",
                 Bowler::Phone(Hint::Settle) => "Point the phone at the screen, and hold it still",
                 Bowler::Phone(Hint::Steady) => "Hold steady",
                 Bowler::Phone(Hint::Ready) => "Aim, then swing to bowl",
@@ -182,17 +212,28 @@ pub fn waiting(lobby: &Lobby) -> String {
     }
 }
 
-/// What the phone at `place` shows.
-pub fn phone(s: &Session, lobby: &Lobby, place: usize, bowler: Bowler) -> Page {
+/// What the phone `id`, which has joined, shows.
+pub fn phone(s: &Session, lobby: &Lobby, id: &str, bowler: Bowler) -> Page {
+    let bumpers = || lobby.places(id).map(Button::Bumpers);
     let Some(g) = &s.game else {
         let mut buttons = Vec::new();
-        let line = if place == 0 {
+        let line = if lobby.hosts(id) {
             buttons.extend([Button::Five, Button::Ten]);
             "Choose how long to play. Start when everyone has joined".to_owned()
         } else {
             let host = lobby.seats().first().map_or("", |h| &*h.name);
             format!("{host} chooses how long to play. Anyone can start")
         };
+        for (nth, place) in lobby.places(id).enumerate() {
+            buttons.push(Button::Bumpers(place));
+            // Whoever joined with it leaves by closing the page.
+            if nth > 0 {
+                buttons.push(Button::Remove(place));
+            }
+        }
+        if lobby.seats().len() < MOST {
+            buttons.push(Button::Add);
+        }
         buttons.extend([Button::Start, Button::Record]);
         return Page {
             words: Words::new("You're in!", line),
@@ -208,21 +249,34 @@ pub fn phone(s: &Session, lobby: &Lobby, place: usize, bowler: Bowler) -> Page {
         };
     }
     let quiet = bowler == Bowler::Quiet(true);
-    if g.bowler() != place {
-        let name = &g.players()[g.bowler()].name;
+    let name = &g.players()[g.bowler()].name;
+    if !lobby.owns(id, g.bowler()) {
         let skips = quiet && matches!(g.phase, Phase::Aiming);
         let line = if skips {
             "Their phone has gone quiet"
         } else {
             "Hold tight until your turn"
         };
+        // Not on their own turn, when a hand is about to close on the phone.
+        let mut buttons = Vec::new();
+        if skips {
+            buttons.push(Button::Skip);
+        }
+        buttons.extend(bumpers());
+        buttons.push(Button::Lobby);
         return Page {
             words: Words::new(format!("{name} is bowling"), line),
-            buttons: if skips {
-                vec![Button::Skip, Button::Lobby]
-            } else {
-                vec![Button::Lobby]
-            },
+            buttons,
+            moves: false,
+        };
+    }
+    if bowler == Bowler::Awaiting && matches!(g.phase, Phase::Aiming) {
+        return Page {
+            words: Words::new(
+                format!("{name}'s turn"),
+                format!("Pass the phone to {name}. It won't bowl until they tap"),
+            ),
+            buttons: vec![Button::Mine, Button::Bumpers(g.bowler()), Button::Lobby],
             moves: false,
         };
     }
@@ -290,7 +344,7 @@ mod tests {
     fn only_the_host_chooses_the_length_and_anyone_may_start() {
         let (_, lobby) = table(2);
         let s = Session::new(1, Quality::Low);
-        let [host, guest] = [0, 1].map(|p| phone(&s, &lobby, p, READY).buttons);
+        let [host, guest] = ["a", "b"].map(|id| phone(&s, &lobby, id, READY).buttons);
         assert!(host.contains(&Button::Five) && host.contains(&Button::Start));
         assert!(!guest.contains(&Button::Five) && guest.contains(&Button::Start));
     }
@@ -298,16 +352,28 @@ mod tests {
     #[test]
     fn only_the_bowlers_phone_says_how_it_moves_and_only_to_bowl() {
         let (mut s, lobby) = table(3);
-        let moves = |s: &Session| [0, 1, 2].map(|p| phone(s, &lobby, p, READY).moves);
+        let moves = |s: &Session| ["a", "b", "c"].map(|id| phone(s, &lobby, id, READY).moves);
         assert_eq!(moves(&s), [true, false, false]);
         s.throw(Throw::new(0.0, 0.5, 0.0));
         assert_eq!(moves(&s), [false; 3]);
     }
 
     #[test]
+    fn anyone_may_have_bumpers_but_not_change_them_as_they_bowl() {
+        let (s, lobby) = table(2);
+        let has = |s: &Session, place: usize| {
+            let page = phone(s, &lobby, ["a", "b"][place], READY);
+            page.buttons.contains(&Button::Bumpers(place))
+        };
+        assert!(!has(&s, 0) && has(&s, 1));
+        let lobbying = Session::new(1, Quality::Low);
+        assert!(has(&lobbying, 0) && has(&lobbying, 1));
+    }
+
+    #[test]
     fn a_quiet_bowler_may_be_skipped_by_the_others_after_a_while() {
         let (s, lobby) = table(2);
-        let skips = |b| phone(&s, &lobby, 1, b).buttons.contains(&Button::Skip);
+        let skips = |b| phone(&s, &lobby, "b", b).buttons.contains(&Button::Skip);
         assert!(!skips(READY) && !skips(Bowler::Quiet(false)) && skips(Bowler::Quiet(true)));
         assert!(screen(&s, Bowler::Quiet(true)).line.contains("skip"));
     }
@@ -323,8 +389,58 @@ mod tests {
 
     #[test]
     fn every_button_has_its_own_name() {
-        for (i, a) in Button::ALL.iter().enumerate() {
-            assert_eq!(Button::ALL.iter().position(|b| b.id() == a.id()), Some(i));
+        use Button::*;
+        let all = [
+            Start,
+            Five,
+            Ten,
+            Add,
+            Remove(2),
+            Bumpers(0),
+            Bumpers(1),
+            Mine,
+            Skip,
+            Again,
+            Lobby,
+            Record,
+        ];
+        for b in all {
+            assert_eq!(Button::named(&b.id()), Some(b));
         }
+        for not in ["", "bumpers", "bumpers x", "start 1", "jump"] {
+            assert_eq!(Button::named(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_shared_phone_has_only_its_own_players_buttons() {
+        let (_, mut lobby) = table(2);
+        lobby.add("a", "Kim");
+        let s = Session::new(1, Quality::Low);
+        let [a, b] = ["a", "b"].map(|id| phone(&s, &lobby, id, READY).buttons);
+        let theirs = [Button::Bumpers(0), Button::Bumpers(2), Button::Remove(2)];
+        assert!(theirs.iter().all(|t| a.contains(t) && !b.contains(t)));
+        assert!(!a.contains(&Button::Remove(0)));
+        assert!(!a.contains(&Button::Add), "there is no room");
+        lobby.remove(2);
+        assert!(phone(&s, &lobby, "b", READY).buttons.contains(&Button::Add));
+    }
+
+    #[test]
+    fn a_phone_being_passed_does_not_bowl_until_it_is_taken() {
+        let (_, mut lobby) = table(1);
+        lobby.add("a", "Kim");
+        let mut s = Session::new(1, Quality::Low);
+        s.start(Game::new(lobby.names(), Length::Five).unwrap());
+        s.skip();
+        while !s.aiming() {
+            s.tick(0.1);
+        }
+        let passing = phone(&s, &lobby, "a", Bowler::Awaiting);
+        assert!(!passing.moves && passing.words.title.contains("Kim"));
+        assert!(passing.buttons.contains(&Button::Mine));
+        assert!(passing.buttons.contains(&Button::Bumpers(1)));
+        let taken = phone(&s, &lobby, "a", READY);
+        assert!(taken.moves && !taken.buttons.contains(&Button::Mine));
     }
 }

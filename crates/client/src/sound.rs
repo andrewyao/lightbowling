@@ -28,6 +28,10 @@ pub fn tones(cue: Cue) -> &'static [Tone] {
             .attack(0.05),
         tone(Wave::Triangle, 233.0, 196.0, 0.25, 0.7, 0.10),
     ];
+    const RAIL: &[Tone] = &[
+        tone(Wave::Sine, 210.0, 110.0, 0.0, 0.16, 0.4),
+        tone(Wave::Triangle, 392.0, 523.0, 0.0, 0.14, 0.12),
+    ];
     const PINS: &[Tone] = &[
         tone(Wave::Noise, 0.0, 0.0, 0.0, 0.16, 0.5).lowpass(3600.0),
         tone(Wave::Triangle, 1240.0, 880.0, 0.0, 0.06, 0.3),
@@ -98,6 +102,7 @@ pub fn tones(cue: Cue) -> &'static [Tone] {
         Cue::Ready => READY,
         Cue::Release => RELEASE,
         Cue::Gutter => GUTTER,
+        Cue::Rail => RAIL,
         Cue::Pins => PINS,
         Cue::Pin => PIN,
         Cue::Pit => PIT,

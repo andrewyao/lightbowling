@@ -2,10 +2,11 @@
 // made-up movements. Needs the page and the relay served (`just serve`,
 // `just relay-dev`), and playwright-core:
 //
-//   PLAYWRIGHT=/path/to/playwright-core node scripts/play.mjs OUT [webgpu|webgl2] [party|alone|lost|keys]
+//   PLAYWRIGHT=/path/to/playwright-core node scripts/play.mjs OUT [webgpu|webgl2] [party|alone|shared|lost|keys]
 //
 //   party  three join and a fourth can't, they start, swing, and strike
 //   alone  one plays to the end, spares and all, and again
+//   shared two play by one phone, and a third by their own
 //   lost   a phone reloads, then goes quiet and is skipped
 //   keys   a game without a phone
 //
@@ -188,13 +189,85 @@ if (part === "alone") {
     }
     await wait(100);
   }
+  // The last ball may still be being celebrated.
+  const over = await is("over", 15);
   const marks = (await sheet())[0];
-  check((await state()) === "over", `bowls to the end (${balls} balls; ${await text("title")}; ${JSON.stringify(marks)})`);
+  check(over, `bowls to the end (${balls} balls; ${await text("title")}; ${JSON.stringify(marks)})`);
   check(spared === marks.join().includes("/"), `a spare is celebrated if there is one (${spared})`);
   await shoot("2-over");
   await shoot("2-over-phone", ana);
   await ana.click('[data-do="again"]');
   check((await is("play", 3)) && (await sheet()).flat().every((m) => m === ""), "Play again starts from nothing");
+  await finish();
+}
+
+if (part === "shared") {
+  const add = async (name) => {
+    await ana.click('[data-do="add"]');
+    await ana.fill("#other", name);
+    await ana.click("#add button:not(.quiet)");
+  };
+  const seats = (want) => until(async () => (await text("seats")) === want, 5);
+  await add("Oops");
+  check(await seats("AnaOops"), "another player is added to the phone");
+  await ana.click('[data-do="remove 1"]');
+  check(await seats("Ana"), "and taken off it");
+  await add("<i>Kim</i>");
+  check(await seats("Ana<i>Kim</i>"), "and another added, their name as it was typed");
+
+  await ana.click('[data-do="add"]');
+  await ana.fill("#other", "Late");
+  const ben = await connect("Ben");
+  check(await seats("Ana<i>Kim</i>Ben"), "a phone of their own is the third player's");
+  check(await until(async () => !(await ana.isVisible("#add")) && !(await has(ana, "add")), 3), "when there is no room for a fourth");
+  check(!(await has(ben, "bumpers 1")) && !(await has(ben, "remove 1")), "a phone has no say over another's players");
+
+  await ana.reload();
+  check((await ana.inputValue("#name")) === "Ana", "a page loaded again knows whose phone it is");
+  await ana.click("#join button");
+  check((await hears(ana, "You're in")) && (await seats("Ana<i>Kim</i>Ben")), "and both have their seats back");
+  await shoot("1-lobby");
+  await shoot("1-lobby-phone", ana);
+  await ana.click('[data-do="five"]');
+  await tv.waitForSelector('#five[aria-pressed="true"]', { timeout: 5000 });
+  await ana.click('[data-do="start"]');
+
+  const passed = async (to) => (await hears(ana, `${to}'s turn`, 25)) && (await has(ana, "mine")) === 1;
+  const blank = async (row) => (await sheet())[row].every((m) => m === "");
+  // One player's frame: a ball or two, until the turn has gone on.
+  const frame = async (p, row, nth, round) => {
+    const done = async () => /[X/–]$|^\S \S$/.test((await sheet())[row][nth]);
+    for (let ball = 0; ball < 2 && !(await done()); ball++) {
+      if (!(await bowl(p, round))) return false;
+      await until(async () => (await done()) || (await says(p)) === "Swing!", 16);
+      if ((await says(p)) === "Swing!") check(!(await has(p, "mine")), "a second ball needs no passing");
+    }
+    return done();
+  };
+
+  check(await passed("Ana"), "it is asked who has the phone first");
+  await swing(ana);
+  await wait(2600);
+  check((await state()) === "play" && (await blank(0)), "and a swing before that is no ball");
+  await ana.click('[data-do="mine"]');
+  check((await frame(ana, 0, 0, 0.05)) && (await blank(1)), "Ana bowls, in their own row");
+
+  check(await passed("<i>Kim</i>"), "then the phone is to be passed to Kim");
+  await swing(ana);
+  await wait(2600);
+  check(await blank(1), "whose swing counts for nothing until they take it");
+  await ana.click('[data-do="bumpers 1"]');
+  await wait(1200);
+  await shoot("2-passed");
+  await shoot("2-passed-phone", ana);
+  await ana.click('[data-do="mine"]');
+  check(await frame(ana, 1, 0, 0.45), "Kim bowls");
+  const wide = (await sheet())[1][0];
+  check(!wide.startsWith("–"), `with the bumpers they asked for as it was passed (${wide})`);
+
+  check(await frame(ben, 2, 0, 0.05), "Ben, on their own phone, is asked nothing");
+  check(await passed("Ana"), "and it goes back to Ana");
+  console.log(`     ${part}: ${JSON.stringify(await sheet())}`);
   await finish();
 }
 
@@ -240,6 +313,9 @@ const di = await connect("Di");
 check(await hears(di, "full"), "a fourth is told it is full");
 check((await text("seats")) === "AnaBen<b>Cy</b>", "names are shown as they were typed");
 check((await has(ana, "five")) && !(await has(ben, "five")), "only the first chooses the length");
+await cy.click('[data-do="bumpers 2"]');
+await tv.waitForSelector('#seats li[data-place="2"][data-bumpers="true"]', { timeout: 5000 });
+check((await tv.locator('#seats li[data-bumpers="true"]').count()) === 1, "bumpers are up for whoever asks, and nobody else");
 await shoot("1-lobby");
 await shoot("1-lobby-phone", ana);
 await ana.click('[data-do="ten"]');
@@ -266,8 +342,9 @@ while (Date.now() < end && (await state()) !== "over" && !(seen.strike && seen.s
     if ((await says(p)) !== "Swing!") continue;
     tried += 1;
     const rounds = [0.05, 0.062, 0.04, 0.0, 0.055, -0.05, 0.07, -0.062];
-    if (await bowl(p, rounds[tried % rounds.length], { turn: tried % 4 === 3 ? 0.6 : 0 })) bowled += 1;
+    if (await bowl(p, p === cy ? 0.45 : rounds[tried % rounds.length], { turn: tried % 4 === 3 ? 0.6 : 0 })) bowled += 1;
     if (bowled === 1) await shoot("3-rolling");
+    if (p === cy) await shoot("3-bumpers");
   }
   if ((await state()) === "party") {
     const which = /Spare/.test((await Promise.all(players.map(says))).join()) ? "spare" : "strike";
@@ -280,6 +357,8 @@ while (Date.now() < end && (await state()) !== "over" && !(seen.strike && seen.s
   await wait(80);
 }
 check(bowled === tried && bowled > 4, `${bowled} of ${tried} swings bowled, one ball each`);
+const wide = (await sheet())[2].join("");
+check(wide !== "" && !wide.startsWith("–"), `aimed at the gutter, bumpers bring it to the pins (${wide})`);
 check(seen.strike, "a strike is celebrated");
 console.log(`     ${part}: a spare ${seen.spare ? "was" : "never came to be"} celebrated; ${JSON.stringify(await sheet())}`);
 await shoot("5-sheet");

@@ -1,4 +1,5 @@
-//! Who is playing: the phones that have joined, in the order they did.
+//! Who is playing, in the order they joined, and by which phone: one may be
+//! passed between several.
 
 use game::Length;
 
@@ -9,9 +10,13 @@ const LONGEST: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seat {
-    /// The phone's, by which it is known if it comes back.
+    /// Their phone's, by which it is known if it comes back.
     pub id: String,
     pub name: String,
+    /// Whether they want the bumpers up when they bowl.
+    pub bumpers: bool,
+    /// Whether they were the last to say they have the phone.
+    has_phone: bool,
 }
 
 /// Why a phone may not play.
@@ -42,8 +47,48 @@ impl Lobby {
         &self.seats
     }
 
+    /// The place of the first to play by the phone `id`: whoever joined
+    /// with it.
     pub fn place(&self, id: &str) -> Option<usize> {
-        self.seats.iter().position(|s| s.id == id)
+        self.places(id).next()
+    }
+
+    /// The places of all who play by the phone `id`.
+    pub fn places(&self, id: &str) -> impl Iterator<Item = usize> {
+        let seats = self.seats.iter().enumerate();
+        seats.filter(move |(_, s)| s.id == id).map(|(i, _)| i)
+    }
+
+    /// Whether the player at `place` plays by the phone `id`.
+    pub fn owns(&self, id: &str, place: usize) -> bool {
+        self.seats.get(place).is_some_and(|s| s.id == id)
+    }
+
+    /// Whether the player at `place` shares a phone, and has yet to say they
+    /// have it.
+    pub fn awaits_phone(&self, place: usize) -> bool {
+        self.seats
+            .get(place)
+            .is_some_and(|s| !s.has_phone && self.places(&s.id).count() > 1)
+    }
+
+    /// The player at `place` has the phone, and whoever shares it has not.
+    pub fn take_phone(&mut self, place: usize) {
+        let Some(id) = self.seats.get(place).map(|s| s.id.clone()) else {
+            return;
+        };
+        for (i, s) in self.seats.iter_mut().enumerate() {
+            if s.id == id {
+                s.has_phone = i == place;
+            }
+        }
+    }
+
+    /// Nobody is known to have a phone they share, as a game starts.
+    pub fn forget_phones(&mut self) {
+        for s in &mut self.seats {
+            s.has_phone = false;
+        }
     }
 
     /// Whether the phone `id` says how long the game is: the first to join.
@@ -72,16 +117,49 @@ impl Lobby {
         if self.seats.len() >= MOST {
             return Err(Refused::Full);
         }
+        self.sit(id, name);
+        Ok(self.seats.len() - 1)
+    }
+
+    fn sit(&mut self, id: &str, name: String) {
         self.seats.push(Seat {
             id: id.to_owned(),
             name,
+            bumpers: false,
+            has_phone: false,
         });
-        Ok(self.seats.len() - 1)
+    }
+
+    /// Seats another player who shares the phone `id`, if there is room.
+    /// Says whether it did.
+    pub fn add(&mut self, id: &str, name: &str) -> bool {
+        let name = tidy(name);
+        let may = self.place(id).is_some() && self.seats.len() < MOST && !name.is_empty();
+        if may {
+            self.sit(id, name);
+        }
+        may
+    }
+
+    /// Gives up the seat at `place`.
+    pub fn remove(&mut self, place: usize) {
+        if place < self.seats.len() {
+            self.seats.remove(place);
+        }
     }
 
     /// Gives up the seats of those `stays` is false of.
     pub fn keep(&mut self, stays: impl Fn(&str) -> bool) {
         self.seats.retain(|s| stays(&s.id));
+    }
+
+    /// Puts the bumpers up for the player at `place`, or down if they are up.
+    /// Says which.
+    pub fn switch_bumpers(&mut self, place: usize) -> bool {
+        self.seats.get_mut(place).is_some_and(|s| {
+            s.bumpers = !s.bumpers;
+            s.bumpers
+        })
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -108,10 +186,50 @@ mod tests {
         let mut l = Lobby::default();
         l.join("a", "Ana", false).unwrap();
         l.join("b", "Ben", false).unwrap();
+        l.switch_bumpers(0);
         assert_eq!(l.join("a", "Anna", false), Ok(0), "may think again");
+        assert!(l.seats()[0].bumpers && !l.seats()[1].bumpers);
         assert_eq!(l.join("a", "", true), Ok(0));
         assert_eq!(l.names(), ["Anna", "Ben"]);
         assert_eq!(l.join("z", "Zed", true), Err(Refused::Started));
+    }
+
+    #[test]
+    fn a_phone_may_be_shared_while_there_is_room() {
+        let mut l = Lobby::default();
+        assert!(!l.add("a", "Kim"), "nobody has joined by it");
+        l.join("a", "Ana", false).unwrap();
+        l.join("b", "Ben", false).unwrap();
+        assert!(!l.add("a", "  "));
+        assert!(l.add("a", " Kim "));
+        assert!(!l.add("a", "Lou") && !l.add("b", "Lou"));
+        assert_eq!(l.names(), ["Ana", "Ben", "Kim"]);
+        assert_eq!(l.places("a").collect::<Vec<_>>(), [0, 2]);
+        assert!(l.owns("a", 2) && !l.owns("b", 2));
+        // As the game does on every frame, and a page does when it reloads.
+        assert_eq!(l.join("a", "Anna", false), Ok(0));
+        assert_eq!(l.names(), ["Anna", "Ben", "Kim"]);
+        l.keep(|id| id != "a");
+        assert_eq!(l.names(), ["Ben"], "they leave with their phone");
+    }
+
+    #[test]
+    fn a_shared_phone_is_awaited_whenever_it_changes_hands() {
+        let mut l = Lobby::default();
+        l.join("a", "Ana", false).unwrap();
+        l.join("b", "Ben", false).unwrap();
+        assert!(!l.awaits_phone(0), "it is theirs alone");
+        l.add("a", "Kim");
+        assert!(l.awaits_phone(0) && !l.awaits_phone(1) && l.awaits_phone(2));
+        l.take_phone(0);
+        l.take_phone(1);
+        assert!(!l.awaits_phone(0) && l.awaits_phone(2));
+        l.take_phone(2);
+        assert!(l.awaits_phone(0) && !l.awaits_phone(2));
+        l.forget_phones();
+        assert!(l.awaits_phone(2));
+        l.remove(2);
+        assert!(!l.awaits_phone(0));
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub fn build(s: &Session, size: [u32; 2]) -> (View, Scene) {
         models.extend(alley::neighbours());
     }
     alley::lying(&s.party, seconds, &mut instances);
+    alley::rails(s.rails, COLORS[whose], &mut instances);
     alley::boards(&s.party, seconds, s.quality, &mut veils);
     for pin in shown.pins.iter().filter(|p| p.stands()) {
         alley::shadow(pin.at, 0.10, pin.at.y.max(0.0), &mut veils);

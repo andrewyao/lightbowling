@@ -21,6 +21,11 @@ pub const GUTTER_DEEP: f32 = 0.10;
 pub const PIT_DEEP: f32 = 0.55;
 pub const PIT_BACK: f32 = END + 1.0;
 pub const BALL: f32 = 0.108;
+/// The rails that keep a ball out of the gutters, for whoever wants them:
+/// how far from the lane's middle, how thick, and where they end.
+pub const RAIL: f32 = HALF + 0.02;
+pub const RAIL_THICK: f32 = 0.06;
+pub const RAIL_END: f32 = HEAD - 0.3;
 pub const PIN_TALL: f32 = 0.381;
 /// Where the ball leaves the hand.
 pub const RELEASE: f32 = 0.35;
@@ -58,10 +63,11 @@ const STEP: f32 = 1.0 / 240.0;
 const KEEP: u32 = 4;
 const EVERY: f32 = STEP * KEEP as f32;
 const AHEAD: usize = 5;
-/// The oil ends here: past it the ball bites, and a spun one hooks.
-const BITES: f32 = 10.5;
-/// How hard a fully spun ball hooks, in metres a second squared.
-const HOOK: f32 = 1.5;
+/// How tightly a fully spun ball curves, in radians for each metre it goes.
+/// A real one skids straight on the oil and hooks late, which looks like a
+/// swerve nobody asked for. This curves from the hand, and by as much at any
+/// speed, so that it can be learnt.
+const CURVE: f32 = 0.0037;
 /// Leaning past this, by the cosine, a pin is down.
 const LEANS: f32 = 0.94;
 /// Seconds pins have to come to rest once the ball is in the pit, and the
@@ -187,6 +193,8 @@ pub enum Hit {
     /// Another pin goes over.
     Pin,
     Gutter,
+    /// The ball comes off a rail.
+    Rail,
     /// The ball drops into the pit.
     Pit,
 }
@@ -204,6 +212,11 @@ pub struct Roll {
     down: Vec<bool>,
     struck: Option<f32>,
     gutter: bool,
+    /// Whether there are rails, whether the ball is against one, and whether
+    /// it has been.
+    rails: bool,
+    against: bool,
+    railed: bool,
     pitted: Option<f32>,
     shot: Option<Shot>,
     clock: f32,
@@ -264,12 +277,15 @@ fn pin() -> [r::ColliderBuilder; 3] {
 }
 
 impl Roll {
-    /// `throw` bowled at pins standing at `pins`.
-    pub fn new(throw: Throw, pins: &[Vec3]) -> Roll {
+    /// `throw` bowled at pins standing at `pins`, with or without `rails`.
+    pub fn new(throw: Throw, pins: &[Vec3], rails: bool) -> Roll {
         let mut world = r::PhysicsWorld::new();
         world.gravity = r::Vector::new(0.0, -9.81, 0.0);
         world.integration_parameters.dt = STEP;
         Roll::lay(&mut world);
+        if rails {
+            Roll::rail(&mut world);
+        }
 
         let pins: Vec<_> = pins
             .iter()
@@ -301,7 +317,7 @@ impl Roll {
         let solid = r::ColliderBuilder::ball(BALL)
             .mass(BALL_KG)
             // Rubbing against the lane would steer it as it rolls: only its
-            // aim and `HOOK` do.
+            // aim and `CURVE` do.
             .friction(0.0)
             .friction_combine_rule(r::CoefficientCombineRule::Min)
             .restitution(0.3);
@@ -320,6 +336,9 @@ impl Roll {
             told: 0,
             struck: None,
             gutter: false,
+            rails,
+            against: false,
+            railed: false,
             pitted: None,
             shot: None,
             clock: 0.0,
@@ -361,6 +380,21 @@ impl Roll {
         solid([-2.0, -1.0, PIT_BACK], [2.0, 2.0, PIT_BACK + 0.3], 0.8, 0.0);
     }
 
+    /// Puts up the rails.
+    fn rail(world: &mut r::PhysicsWorld) {
+        for side in [-1.0, 1.0] {
+            let middle = Vec3::new(side * (RAIL + RAIL_THICK / 2.0), 0.0, RAIL_END / 2.0);
+            world.colliders.insert(
+                r::ColliderBuilder::cuboid(RAIL_THICK / 2.0, 0.3, RAIL_END / 2.0 + 0.5)
+                    .translation(to(middle))
+                    .friction(0.0)
+                    // Lively, so that the widest ball still finds the pins.
+                    .restitution(0.85)
+                    .restitution_combine_rule(r::CoefficientCombineRule::Max),
+            );
+        }
+    }
+
     fn body(&self, handle: r::RigidBodyHandle) -> Body {
         let b = &self.world.bodies[handle];
         let q = b.rotation();
@@ -391,8 +425,9 @@ impl Roll {
             let ball = &mut self.world.bodies[self.ball];
             let at = from(ball.translation());
             let on_lane = at.x.abs() < HALF && at.y > BALL * 0.8;
-            let hook = if on_lane && at.z > BITES && self.struck.is_none() {
-                self.throw.spin * HOOK * ((at.z - BITES) / 2.0).min(1.0)
+            // Off a rail it goes straight, or it would only curve back in.
+            let hook = if on_lane && self.struck.is_none() && !self.railed {
+                self.throw.spin * CURVE * self.throw.speed().powi(2)
             } else {
                 0.0
             };
@@ -413,6 +448,12 @@ impl Roll {
             self.gutter = true;
             self.hits.push((t, Hit::Gutter));
         }
+        let against = self.rails && ball.z < RAIL_END && ball.x.abs() > RAIL - BALL - 0.004;
+        if against && !self.against {
+            self.railed = true;
+            self.hits.push((t, Hit::Rail));
+        }
+        self.against = against;
         for (i, (pin, first)) in now.pins.iter().zip(&self.kept[0].pins).enumerate() {
             if self.struck.is_none() && pin.at.distance(first.at) > 0.012 {
                 self.struck = Some(t);
@@ -520,12 +561,12 @@ mod tests {
     use super::*;
 
     fn bowl(angle: f32, power: f32, spin: f32, pins: &[Vec3]) -> Shot {
-        Roll::new(Throw::new(angle, power, spin), pins).finish()
+        Roll::new(Throw::new(angle, power, spin), pins, false).finish()
     }
 
     /// Where the ball crosses the head pin's row, + to the right.
     fn crosses(angle: f32, spin: f32) -> f32 {
-        let mut roll = Roll::new(Throw::new(angle, 0.6, spin), &[]);
+        let mut roll = Roll::new(Throw::new(angle, 0.6, spin), &[], false);
         roll.finish();
         let at = roll.kept.iter().find(|s| s.ball.at.z > HEAD);
         -at.expect("it gets there").ball.at.x
@@ -539,6 +580,44 @@ mod tests {
         let (left, more) = (crosses(0.0, -0.5), crosses(0.0, -1.0));
         assert!(more < left - 0.1 && left < -0.1, "{left} {more}");
         assert!((crosses(0.0, 0.5) + left).abs() < 0.02, "the same each way");
+    }
+
+    #[test]
+    fn a_spun_ball_curves_all_the_way_and_as_much_at_any_speed() {
+        // How far aside it is, and has turned, a third at a time.
+        let path = |power| {
+            let mut roll = Roll::new(Throw::new(0.0, power, 1.0), &[], false);
+            roll.finish();
+            [0.0, 6.0, 12.0, 18.0].map(|z| {
+                let at = roll.kept.iter().find(|s| s.ball.at.z >= z);
+                -at.expect("it gets there").ball.at.x
+            })
+        };
+        let [slow, fast] = [0.0, 1.0].map(path);
+        for (s, f) in slow.iter().zip(fast) {
+            assert!((s - f).abs() < 0.03, "{slow:?} {fast:?}");
+        }
+        let turns = [slow[1], slow[2] - slow[1], slow[3] - slow[2]];
+        assert!(turns[0] > 0.04, "it is seen to curve early: {turns:?}");
+        let [first, second] = [turns[1] - turns[0], turns[2] - turns[1]];
+        assert!((first / second - 1.0).abs() < 0.25, "evenly: {turns:?}");
+    }
+
+    #[test]
+    fn with_rails_no_ball_is_in_the_gutter_and_the_widest_finds_the_pins() {
+        for angle in [WIDEST, 0.035, -0.04, -WIDEST] {
+            for spin in [-1.0, 0.0, 1.0] {
+                for power in [0.0, 1.0] {
+                    let mut roll = Roll::new(Throw::new(angle, power, spin), &rack(), true);
+                    let shot = roll.finish();
+                    let what = format!("{angle} {power} {spin}: {}", shot.fell);
+                    assert!(!shot.gutter && shot.fell > 0, "{what}");
+                }
+            }
+        }
+        let mut wide = Roll::new(Throw::new(WIDEST, 0.6, 0.0), &rack(), true);
+        wide.finish();
+        assert_eq!(wide.hits.iter().filter(|h| h.1 == Hit::Rail).count(), 1);
     }
 
     #[test]
@@ -563,7 +642,7 @@ mod tests {
 
     #[test]
     fn pins_left_alone_stand_still() {
-        let mut roll = Roll::new(Throw::new(WIDEST, 0.0, 0.0), &rack());
+        let mut roll = Roll::new(Throw::new(WIDEST, 0.0, 0.0), &rack(), false);
         roll.finish();
         for (pin, spot) in roll.kept.last().unwrap().pins.iter().zip(rack()) {
             assert!(pin.at.distance(spot) < 0.004, "{pin:?}");
@@ -573,10 +652,10 @@ mod tests {
     #[test]
     fn the_same_throw_does_the_same_however_it_is_watched() {
         let throw = Throw::new(0.009, 0.7, -0.2);
-        let whole = Roll::new(throw, &rack()).finish();
+        let whole = Roll::new(throw, &rack(), false).finish();
         assert!(whole.fell > 4, "{}", whole.fell);
         for dt in [1.0 / 144.0, 1.0 / 20.0] {
-            let mut roll = Roll::new(throw, &rack());
+            let mut roll = Roll::new(throw, &rack(), false);
             let mut heard = Vec::new();
             while roll.over().is_none() {
                 heard.extend(roll.advance(dt));
@@ -590,7 +669,7 @@ mod tests {
 
     #[test]
     fn how_it_ends_is_known_before_the_ball_gets_there() {
-        let mut roll = Roll::new(Throw::new(0.0, 1.0, 0.0), &rack());
+        let mut roll = Roll::new(Throw::new(0.0, 1.0, 0.0), &rack(), false);
         while roll.struck().is_none_or(|at| roll.clock() < at) {
             roll.advance(1.0 / 60.0);
         }

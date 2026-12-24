@@ -35,6 +35,8 @@ pub enum Said {
     },
     /// A button on the phone was tapped.
     Tapped(Button),
+    /// Another player is to share the phone, by this name.
+    Adds(String),
     Joined,
     Left,
 }
@@ -131,8 +133,10 @@ fn parse(text: &str) -> Option<Said> {
         return Some(Said::Here { page, name });
     }
     if let Some(id) = text_of(&v, "do") {
-        let button = Button::ALL.into_iter().find(|b| b.id() == id)?;
-        return Some(Said::Tapped(button));
+        return Button::named(&id).map(Said::Tapped);
+    }
+    if let Some(name) = text_of(&v, "add") {
+        return Some(Said::Adds(name));
     }
     match text_of(&v, "peer")?.as_str() {
         "joined" => Some(Said::Joined),

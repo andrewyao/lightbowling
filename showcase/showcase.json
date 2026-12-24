@@ -1,0 +1,10 @@
+{
+  "title": "Light Bowling",
+  "built": "December 2026",
+  "description": "First-person bowling on a big screen, with phones as the balls. One to three players scan a code, swing underarm, and turn the wrist to hook it. No phone? Play with a keyboard.",
+  "github": "https://github.com/andrewyao/lightbowling",
+  "open": {
+    "href": "/bowling/",
+    "label": "Open lightbowling"
+  }
+}

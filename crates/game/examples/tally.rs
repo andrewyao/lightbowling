@@ -15,8 +15,8 @@ fn main() {
         ("dead centre", 0.0, 0.0, 0.0005),
         ("straight, pocket", 0.004, 0.0, 0.0008),
         ("straight, off", 0.012, 0.0, 0.0008),
-        ("light hook, pocket", 0.0165, -0.5, 0.0010),
-        ("full hook, pocket", 0.0300, -1.0, 0.0012),
+        ("light hook, pocket", 0.0210, -0.5, 0.0010),
+        ("full hook, pocket", 0.0380, -1.0, 0.0012),
         ("a fair player", 0.004, 0.0, 0.006),
         ("anyhow", 0.0, 0.0, WIDEST * 0.6),
     ];
@@ -37,10 +37,10 @@ fn main() {
     println!();
     // The angle swept, at a middling speed.
     for spin in [0.0, -0.5, -1.0] {
-        let fell: Vec<String> = (-2..=38)
+        let fell: Vec<String> = (-2..=46)
             .map(|i| {
                 let throw = Throw::new(i as f32 * 0.001, 0.6, spin);
-                format!("{:X}", Roll::new(throw, &rack()).finish().fell)
+                format!("{:X}", Roll::new(throw, &rack(), false).finish().fell)
             })
             .collect();
         println!("spin {spin:4}: {}", fell.join(" "));
@@ -53,7 +53,7 @@ fn tally(seed: u64, &(name, angle, spin, miss): &(&str, f32, f32, f32)) -> Strin
     for _ in 0..EACH {
         let mut off = |by: f32| (rng.unit() + rng.unit() + rng.unit() - 1.5) * by * 1.5;
         let throw = Throw::new(angle + off(miss), 0.6 + off(0.3), spin + off(0.15));
-        let shot = Roll::new(throw, &rack()).finish();
+        let shot = Roll::new(throw, &rack(), false).finish();
         strikes += usize::from(shot.fell == 10);
         gutters += usize::from(shot.gutter);
         pins += usize::from(shot.fell);
@@ -61,7 +61,7 @@ fn tally(seed: u64, &(name, angle, spin, miss): &(&str, f32, f32, f32)) -> Strin
             // Straight at the middle of what is left.
             let middle: glam::Vec3 = shot.left.iter().sum::<glam::Vec3>() / shot.left.len() as f32;
             let at = (-middle.x / middle.z).atan() + off(miss.max(0.002));
-            let again = Roll::new(Throw::new(at, 0.6, 0.0), &shot.left).finish();
+            let again = Roll::new(Throw::new(at, 0.6, 0.0), &shot.left, false).finish();
             spares += usize::from(again.left.is_empty());
         }
     }

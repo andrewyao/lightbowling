@@ -15,6 +15,16 @@ people scan a code, type a name, and swing.
    a middling one is already the fastest. **Keep a firm grip.**
 6. Turn your wrist as you swing to hook the ball: clockwise goes right.
 
+**Sharing a phone:** once joined, tap **Add a player to this phone** and type
+their name. On each turn the phone says who to pass it to, and takes no notice of
+how it moves until they tap that they have it. There are still three players at
+most, on however many phones.
+
+**Bumpers**, on a player's phone, puts up rails when it is their turn, so
+that a child's ball never ends in the gutter while the others play as usual. It
+can be switched in the lobby, while somebody else bowls, or as a shared phone is
+passed on.
+
 If a bowler's phone goes quiet, the others can skip them after ten seconds. A
 phone that reloads the page has its place back.
 

@@ -17,6 +17,8 @@ pub const SWEEP_LASTS: f32 = 2.6;
 pub struct Player {
     pub name: String,
     pub card: Card,
+    /// Whether the rails are up when they bowl.
+    pub rails: bool,
 }
 
 /// What is worth a fuss.
@@ -85,6 +87,7 @@ impl Game {
             .map(|name| Player {
                 name,
                 card: Card::new(length),
+                rails: false,
             })
             .collect();
         Some(Game {
@@ -110,6 +113,14 @@ impl Game {
         self.bowler
     }
 
+    /// Puts the rails up, or down, for the player at `place`, from their
+    /// next ball on.
+    pub fn set_rails(&mut self, place: usize, up: bool) {
+        if let Some(p) = self.players.get_mut(place) {
+            p.rails = up;
+        }
+    }
+
     /// The pins that stand for the next ball.
     pub fn pins(&self) -> &[Vec3] {
         &self.pins
@@ -119,7 +130,9 @@ impl Game {
     pub fn throw(&mut self, throw: Throw) -> bool {
         let aiming = matches!(self.phase, Phase::Aiming);
         if aiming {
-            self.enter(Phase::Rolling(Box::new(Roll::new(throw, &self.pins))));
+            let rails = self.players[self.bowler].rails;
+            let roll = Roll::new(throw, &self.pins, rails);
+            self.enter(Phase::Rolling(Box::new(roll)));
         }
         aiming
     }
@@ -325,7 +338,7 @@ mod tests {
         // Whichever throw it takes, one of these is a strike.
         let throw = (0..60)
             .map(|i| Throw::new(0.002 + i as f32 * 0.0001, 0.6, 0.0))
-            .find(|t| Roll::new(*t, &rack()).finish().fell == 10)
+            .find(|t| Roll::new(*t, &rack(), false).finish().fell == 10)
             .expect("the pocket strikes");
         let mut g = game(2, Length::Ten);
         let events = bowl(&mut g, throw);
@@ -335,6 +348,19 @@ mod tests {
         bowl(&mut g, gutter());
         let events = bowl(&mut g, throw);
         assert!(events.contains(&Event::Marked(Mark::Strike(2))));
+    }
+
+    #[test]
+    fn rails_are_up_only_for_whoever_wants_them() {
+        let mut g = game(2, Length::Five);
+        g.set_rails(1, true);
+        bowl(&mut g, gutter());
+        bowl(&mut g, gutter());
+        assert_eq!(g.players()[0].card.total(), 0);
+        bowl(&mut g, gutter());
+        assert!(g.players()[1].card.total() > 0);
+        g.again();
+        assert!(g.players()[1].rails, "and stay so for another game");
     }
 
     #[test]
