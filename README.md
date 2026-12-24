@@ -11,7 +11,8 @@ people scan a code, type a name, and swing.
 3. On your turn, hold the phone flat in your palm, its top toward the screen.
    Hold it still for half a second: that way is now straight down the lane.
 4. Small movements steer the arrow. When it brightens, the line is ready.
-5. Swing underarm to bowl along that line. A faster swing is a faster ball, but
+5. Swing underarm to bowl along that line, or swing to the left or right of
+   it to send the ball that way. A faster swing is a faster ball, but
    a middling one is already the fastest. **Keep a firm grip.**
 6. Turn your wrist as you swing to hook the ball: clockwise goes right.
 

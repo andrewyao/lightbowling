@@ -3,9 +3,9 @@
 //!
 //! Held still, where it points is straight down the lane. Small movements
 //! then steer the line. A swing, back and through or only through, bowls
-//! along the line as it was before the swing began; how fast it comes
-//! through is how fast the ball goes, and how far the wrist turns
-//! meanwhile is how it spins.
+//! along the line as it was before the swing began, or to the side of it
+//! that the swing goes; how fast it comes through is how fast the ball
+//! goes, and how far the wrist turns meanwhile is how it spins.
 //!
 //! In a swing the phone points at the floor and past it, where the compass
 //! and the tilt of its top say nothing sure. So a swing is followed by how
@@ -131,10 +131,32 @@ impl Point {
 /// A line held, ready to be bowled along.
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Line {
-    /// Where the ball will go.
-    angle: f32,
+    /// Which way it points, in radians to the right of straight ahead.
+    round: f32,
     /// The way across the bowler, to their right.
     across: Vec3,
+}
+
+impl Line {
+    /// How far to the right of the line a swing goes that takes the phone's
+    /// top from `from` to `to`, in radians. Turning the wrist leaves its top
+    /// where it is, so counts for nothing.
+    ///
+    /// Some aim with their whole body and swing along the line; others turn
+    /// only the phone, and swing straight ahead. Either has swung true, and so
+    /// has any swing between: only what goes past both counts.
+    fn aside(&self, from: Vec3, to: Vec3) -> f32 {
+        let went = to - from;
+        let past = |across: Vec3| {
+            // From the floor to level its top goes 1 ahead. One that only goes
+            // up from level goes hardly any way ahead, so is taken as that too.
+            let ahead = went.dot(Vec3::Z.cross(across)).max(1.0);
+            went.dot(across).atan2(ahead)
+        };
+        let line = past(self.across);
+        let straight = past(Quat::from_rotation_z(self.round) * self.across);
+        line.min(straight).max(0.0) + line.max(straight).min(0.0)
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -143,7 +165,9 @@ struct Swing {
     /// How far through it is, in radians from where it was lined up: back
     /// is less than 0.
     through: f32,
-    /// How far it has come forward since it was farthest back.
+    /// Where its top pointed when it was farthest back.
+    from: Vec3,
+    /// How far it has come forward since then.
     forward: f32,
     /// The fastest it has come through.
     peak: f32,
@@ -285,7 +309,7 @@ impl Phone {
                 ready: self.ready(),
             },
             Doing::Swinging(s) => Held {
-                angle: s.line.angle,
+                angle: aim(s.line.round),
                 back: (-s.through / RIGHT_BACK).clamp(0.0, 1.0),
                 roll: s.wrist.clamp(-FRAC_PI_2, FRAC_PI_2),
                 ready: true,
@@ -380,12 +404,13 @@ impl Phone {
             return;
         }
         let line = Line {
-            angle: aim(short(self.aims[0].round - self.straight)),
+            round: short(self.aims[0].round - self.straight),
             across,
         };
         self.doing = Doing::Swinging(Swing {
             line,
             through: p.up() - self.level,
+            from: ahead * self.level.cos() + Vec3::Z * self.level.sin(),
             forward: 0.0,
             peak: 0.0,
             wrist: 0.0,
@@ -409,7 +434,7 @@ impl Phone {
         s.through += step;
         if speed < 0.0 && s.peak < QUICK {
             // Still going back, or back again: the way through starts over.
-            (s.forward, s.peak, s.wrist) = (0.0, 0.0, 0.0);
+            (s.from, s.forward, s.peak, s.wrist) = (p.tip(), 0.0, 0.0, 0.0);
         } else {
             s.forward += step.max(0.0);
             s.peak = s.peak.max(speed);
@@ -427,7 +452,8 @@ impl Phone {
             self.doing = Doing::Idle;
             let power = (s.peak - QUICK) / (HARD - QUICK);
             let spin = ((s.wrist.abs() - STRAY) / (SPUN - STRAY)).max(0.0);
-            return Some(Throw::new(s.line.angle, power, spin.copysign(s.wrist)));
+            let angle = aim(s.line.round + s.line.aside(s.from, p.tip()));
+            return Some(Throw::new(angle, power, spin.copysign(s.wrist)));
         }
         // It came through too gently, or was no swing.
         let through = s.forward >= LEAST && s.through > -HOLDS && speed < STILL;
@@ -593,19 +619,71 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_swing_that_strays_aside_does_not_spoil_the_line() {
-        let mut h = Hand::lined_up(0.1);
-        let swing = swung(0.1, 1.5, 0.4, 0.0);
+    /// Bowled from a line `round` to the right, swinging `aside` more to the
+    /// right on the way through, the wrist turned by `wrist`.
+    fn swung_aside(round: f32, back: f32, aside: f32, wrist: f32) -> Throw {
+        let mut h = Hand::lined_up(round);
+        let swing = swung(round, back, 0.4, wrist);
         h.moves(3.0, |t| At {
-            round: 0.1 - 0.5 * ease(t / 0.9),
+            round: round + aside * ease((t - 0.62) / 0.4),
             ..swing(t)
         });
-        assert!(
-            (h.bowled().angle() - aim(0.1)).abs() < 0.0035,
-            "{:?}",
-            h.throws
-        );
+        h.bowled()
+    }
+
+    #[test]
+    fn a_swing_to_one_side_bowls_to_that_side_of_the_line() {
+        for back in [0.9, 1.5, 2.2] {
+            let bowled = |round, aside| swung_aside(round, back, aside, 0.0).angle();
+            let all = [-0.3, -0.15, 0.0, 0.15, 0.3].map(|aside| bowled(0.0, aside));
+            assert!(
+                all.windows(2).all(|w| w[1] - w[0] > 0.004),
+                "{back}: {all:?}"
+            );
+            for round in [-0.1, 0.1] {
+                let [left, along, right] = [-0.3, 0.0, 0.3].map(|aside| bowled(round, aside));
+                assert!(
+                    along - left > 0.004 && right - along > 0.004,
+                    "{round} {back}: {left} {along} {right}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_aimed_by_the_wrist_alone_is_kept_by_a_straight_swing() {
+        for aimed in [-0.2f32, 0.1, 0.2] {
+            for back in [0.9, 1.5, 2.2] {
+                let mut h = Hand::lined_up(aimed);
+                // The arm swings straight at the screen, the phone askew in it.
+                let arm = swung(0.0, back, 0.4, 0.0);
+                h.moves(3.0, |t| {
+                    let (up, askew) = (arm(t).up, aimed);
+                    At {
+                        round: askew.sin().atan2(askew.cos() * up.cos()),
+                        up: (askew.cos() * up.sin()).asin(),
+                        wrist: 0.0,
+                    }
+                });
+                let t = h.bowled();
+                assert!(
+                    (t.angle() - aim(aimed)).abs() < 0.003,
+                    "{aimed} {back}: {t:?} not {}",
+                    aim(aimed)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_turned_wrist_does_not_steer_nor_a_swing_aside_spin() {
+        for wrist in [-1.0, 1.0] {
+            let t = swung_aside(0.0, 1.5, 0.0, wrist);
+            assert!(t.angle().abs() < 0.0025 && t.spin() * wrist > 0.3, "{t:?}");
+        }
+        for aside in [-0.3, 0.3] {
+            assert_eq!(swung_aside(0.0, 1.5, aside, 0.0).spin(), 0.0, "{aside}");
+        }
     }
 
     #[test]

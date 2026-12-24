@@ -284,7 +284,7 @@ pub fn phone(s: &Session, lobby: &Lobby, id: &str, bowler: Bowler) -> Page {
         Phase::Aiming => match bowler {
             Bowler::Phone(Hint::Ready) => Words::new(
                 "Swing!",
-                "Keep a firm grip. Turn your wrist to spin the ball",
+                "Swing the way it should go. Turn your wrist to spin it. Grip firmly",
             ),
             Bowler::Phone(Hint::Steady) => {
                 Words::new("Hold steady", "Small movements aim the arrow")

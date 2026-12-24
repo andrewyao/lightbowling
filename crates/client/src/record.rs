@@ -7,7 +7,7 @@ use std::fmt::Write;
 use crate::phone::Reading;
 
 /// What is asked, how it is written down, and for how many seconds, in order.
-const ASKED: [(&str, &str, f64); 13] = [
+const ASKED: [(&str, &str, f64); 18] = [
     ("Point it at the screen, and hold it still", "still", 4.0),
     ("Aim about: left, right, then back", "aim", 6.0),
     BOWL,
@@ -19,6 +19,11 @@ const ASKED: [(&str, &str, f64); 13] = [
     ("Bowl, turning your wrist left", "bowl left", 5.0),
     ("Bowl, turning your wrist right", "bowl right", 5.0),
     ("Bowl, turning your wrist right", "bowl right", 5.0),
+    ("Bowl, swinging to the left", "swing left", 5.0),
+    ("Bowl, swinging to the left", "swing left", 5.0),
+    ("Bowl, swinging to the right", "swing right", 5.0),
+    ("Bowl, swinging to the right", "swing right", 5.0),
+    ("Aim to the right, then bowl straight", "aim right", 5.0),
     ("Lower your arm, and lift it again", "rest", 5.0),
     ("Change your grip, and shuffle about", "fidget", 5.0),
 ];

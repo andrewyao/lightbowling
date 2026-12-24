@@ -314,6 +314,15 @@
         if (!document.hidden && socket) awake();
       });
 
+      // An iPhone that is shaken, as by a swing, offers to undo whatever was
+      // typed. Safari forgets the typing of a whole page when any frame in it
+      // closes, so one is opened and closed after each name.
+      document.addEventListener("focusout", () => {
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        frame.remove();
+      });
+
       $("join").onsubmit = (e) => e.preventDefault();
       // On the tap itself, not the submit: iOS is asked for motion here. The
       // keyboard's Go taps it too.
