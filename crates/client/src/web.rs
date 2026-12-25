@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use client::frame;
-use client::lobby::{Lobby, Refused};
+use client::lobby::{Hand, Lobby, Refused};
 use client::pace::Pace;
 use client::phone::{self, Phone};
 use client::quality::Quality;
@@ -48,6 +48,8 @@ struct Conn {
     page: f64,
     /// The name it asked to play by.
     name: Option<String>,
+    /// The hand it says bowls.
+    hand: Hand,
     refused: Option<Refused>,
     pinged: f64,
     unanswered: u32,
@@ -67,6 +69,7 @@ impl Conn {
             joined: true,
             page: 0.0,
             name: None,
+            hand: Hand::default(),
             refused: None,
             pinged: f64::NEG_INFINITY,
             unanswered: 0,
@@ -413,13 +416,14 @@ impl App {
                     conn.joined = false;
                     conn.way.undirect(relay);
                 }
-                Said::Here { page, name } => {
+                Said::Here { page, name, hand } => {
                     if page != conn.page {
                         conn.page = page;
                         conn.phone.idle();
                         conn.way.renew(relay);
                     }
                     conn.name = Some(name);
+                    conn.hand = hand;
                     conn.told.clear();
                 }
                 Said::Answer(answer) => conn.way.answered(&answer),
@@ -442,7 +446,7 @@ impl App {
                     }
                 }
                 Said::Tapped(button) => tapped.push((i, button)),
-                Said::Adds(name) => added.push((i, name)),
+                Said::Adds(name, hand) => added.push((i, name, hand)),
             }
         }
         for conn in &mut self.conns {
@@ -459,9 +463,9 @@ impl App {
         for (i, button) in tapped {
             self.tapped(i, button, now);
         }
-        for (i, name) in added {
+        for (i, name, hand) in added {
             if self.has(i, Button::Add, now) {
-                self.lobby.add(self.conns[i].way.id(), &name);
+                self.lobby.add(self.conns[i].way.id(), &name, hand);
             }
         }
         if self
@@ -480,7 +484,10 @@ impl App {
         let started = self.session.game.is_some();
         for conn in self.conns.iter_mut().filter(|c| c.there()) {
             if let Some(name) = &conn.name {
-                conn.refused = self.lobby.join(conn.way.id(), name, started).err();
+                conn.refused = self
+                    .lobby
+                    .join(conn.way.id(), name, conn.hand, started)
+                    .err();
             }
         }
         let conns = &mut self.conns;
@@ -570,6 +577,7 @@ impl App {
             for (place, up) in bumpers.into_iter().enumerate() {
                 game.set_rails(place, up);
             }
+            self.session.hands = self.lobby.hands();
             self.session.start(game);
         }
     }
@@ -708,7 +716,14 @@ impl App {
             let buttons: Vec<String> = page.buttons.iter().map(|b| quoted(&b.id())).collect();
             let seats = self.lobby.seats().iter();
             let players: Vec<String> = seats
-                .map(|s| format!(r#"{{"name":{},"bumpers":{}}}"#, quoted(&s.name), s.bumpers))
+                .map(|s| {
+                    format!(
+                        r#"{{"name":{},"bumpers":{},"hand":"{}"}}"#,
+                        quoted(&s.name),
+                        s.bumpers,
+                        s.hand.id()
+                    )
+                })
                 .collect();
             let show = format!(
                 r#"{{"show":{{"title":{},"line":{},"buttons":[{}],"frames":{},"players":[{}],"shared":{},"moves":{},"place":{},"nameless":{},"over":{}}}}}"#,
@@ -765,6 +780,14 @@ impl App {
             && let Some(b) = document().body()
         {
             let _ = b.set_attribute("data-state", state);
+        }
+        let stance = state == "play" && say::stance(&self.session, self.bowler(now));
+        let hand = self.session.hand().id();
+        if self.changed("stance", &format!("{stance} {hand}"))
+            && let Some(b) = document().body()
+        {
+            let _ = b.set_attribute("data-stance", &stance.to_string());
+            let _ = b.set_attribute("data-hand", hand);
         }
         if state == "menu" {
             let status = match self.relay.open() {

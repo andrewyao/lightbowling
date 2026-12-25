@@ -92,15 +92,15 @@ pub fn build(s: &Session, size: [u32; 2]) -> (View, Scene) {
                     seconds,
                     &mut veils,
                 );
-                let ball = bowler::held(s.back, held.angle, held.roll, seconds);
+                let ball = bowler::held(s.hand(), s.back, held.angle, held.roll, seconds);
                 models.push(alley::ball(whose, ball));
                 Some(ball)
             }
-            Phase::Rolling(roll) => bowler::follows(roll.clock()),
+            Phase::Rolling(roll) => bowler::follows(s.hand(), roll.clock()),
             _ => None,
         };
         if let Some(at) = hand {
-            let (hand, arm) = bowler::arm(at, COLORS[whose]);
+            let (hand, arm) = bowler::arm(s.hand(), at, COLORS[whose]);
             models.push(hand);
             figures.push(arm);
         }

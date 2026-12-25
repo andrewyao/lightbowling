@@ -15,8 +15,8 @@ fn main() {
         ("dead centre", 0.0, 0.0, 0.0005),
         ("straight, pocket", 0.004, 0.0, 0.0008),
         ("straight, off", 0.012, 0.0, 0.0008),
-        ("light hook, pocket", 0.0210, -0.5, 0.0010),
-        ("full hook, pocket", 0.0380, -1.0, 0.0012),
+        ("light hook, pocket", 0.0195, -0.5, 0.0010),
+        ("full hook, pocket", 0.0360, -1.0, 0.0012),
         ("a fair player", 0.004, 0.0, 0.006),
         ("anyhow", 0.0, 0.0, WIDEST * 0.6),
     ];

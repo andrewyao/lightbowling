@@ -52,8 +52,15 @@
       #line { font-size: calc(2.1 * var(--u)); font-weight: 700; }
       body:not([data-state="menu"], [data-state="loading"]) { cursor: none; }
       [data-state="play"] #words, [data-state="party"] #words, [data-state="over"] #words, [data-state="record"] #words { display: block; }
-      /* Clear of the arrow. */
+      /* Clear of the arrow, and of the arm. */
       [data-state="play"] #words { left: 5%; bottom: 24%; width: 27%; transform: none; text-align: left; }
+      [data-state="play"][data-hand="left"] #words { left: auto; right: 5%; text-align: right; }
+      #stance { display: none; --own: var(--pink); }
+      [data-state="play"][data-stance="true"] #stance { display: block; }
+      /* Under the longest score sheet. */
+      [data-state="play"][data-stance="true"] #words { bottom: 20%; }
+      #stance svg { height: calc(15.5 * var(--u)); display: inline-block; padding: calc(0.7 * var(--u)) calc(1.6 * var(--u)); border-radius: calc(1.2 * var(--u)); background: var(--glass); }
+      [data-hand="left"] #stance svg { transform: scaleX(-1); }
       [data-state="party"] #title, [data-state="over"] #title { font-size: calc(7.5 * var(--u)); color: var(--gold); }
       [data-state="over"] #words, [data-state="record"] #words { bottom: 30%; }
 
@@ -96,6 +103,8 @@
 
     <table id="sheet" class="glass" aria-label="Score"></table>
     <div id="words" role="status">
+      <!-- As the first step of ball.html has it. Mirrored for a left arm. -->
+      <div id="stance"><svg viewBox="70 0 180 264" aria-hidden="true"><defs><path id="pin" d="M-2.4 0C-4-5-3.4-9-1.3-12-2.6-17 2.6-17 1.3-12 3.4-9 4-5 2.4 0Z"/></defs><rect x="82" y="8" width="156" height="88" rx="7" fill="#1b1138" stroke="currentColor" stroke-width="4"/><path d="M136 36h48l20 56h-88z" fill="#a9713f"/><g fill="#fff" opacity="0.75"><use href="#pin" x="139" y="36"/><use href="#pin" x="181" y="36"/><use href="#pin" x="146" y="39"/><use href="#pin" x="174" y="39"/><use href="#pin" x="153" y="42"/><use href="#pin" x="167" y="42"/></g><g transform="translate(160 47) scale(1.5)" fill="var(--own)"><use href="#pin"/></g><path d="M160 54V112" stroke="#fff" stroke-width="4" stroke-dasharray="2 9" stroke-linecap="round" fill="none"/><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M126 214l-9 46" stroke-width="13" opacity="0.6"/><path d="M190 210L162 150" stroke-width="14"/></g><path d="M120 214q0-14 16-14h48q16 0 16 14l-7 50h-66z" fill="currentColor" opacity="0.6"/><circle cx="160" cy="184" r="15" fill="currentColor"/><g transform="translate(160 136) rotate(0)"><rect x="-11" y="-19" width="22" height="38" rx="4" fill="var(--own)" stroke="#fff" stroke-width="2"/><path d="M-5-5L0-12 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg></div>
       <div id="title"></div>
       <div id="line"></div>
     </div>

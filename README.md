@@ -6,20 +6,26 @@ people scan a code, type a name, and swing.
 ## Play
 
 1. Open the game on the television. Each player scans the code, types a name,
-   and taps **Join**.
+   says which arm they bowl with, and taps **Join**. The phone then shows how to
+   bowl in three pictures. **How to bowl** in the lobby shows them again.
 2. The first to join picks 5 or 10 frames. Anyone taps **Start**.
-3. On your turn, hold the phone flat in your palm, its top toward the screen.
-   Hold it still for half a second: that way is now straight down the lane.
-4. Small movements steer the arrow. When it brightens, the line is ready.
+3. On your turn, stand as if in the middle of the lane. Hold your arm straight
+   and the phone flat in your palm, its top pointing at the centre pin. Hold it
+   still for half a second: that way is now dead centre.
+4. Point left or right of dead centre to bowl at an angle. The arrow on the lane
+   follows. When it brightens, the line is ready.
 5. Swing underarm to bowl along that line, or swing to the left or right of
    it to send the ball that way. A faster swing is a faster ball, but
    a middling one is already the fastest. **Keep a firm grip.**
-6. Turn your wrist as you swing to hook the ball: clockwise goes right.
+6. Turn your wrist as you swing to spin the ball. A spinning ball skids straight
+   at first, then hooks: clockwise goes right. Good right-handed players aim a
+   little right and turn the wrist left, so that it curves back into the pins.
+   Left-handers do the opposite.
 
 **Sharing a phone:** once joined, tap **Add a player to this phone** and type
-their name. On each turn the phone says who to pass it to, and takes no notice of
-how it moves until they tap that they have it. There are still three players at
-most, on however many phones.
+their name and choose their arm. On each turn the phone says who to pass it to,
+and takes no notice of how it moves until they tap that they have it. There are
+still three players at most, on however many phones.
 
 **Bumpers**, on a player's phone, puts up rails when it is their turn, so
 that a child's ball never ends in the gutter while the others play as usual. It

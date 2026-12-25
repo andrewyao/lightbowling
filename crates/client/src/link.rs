@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use client::lobby::Hand;
 use client::phone::Reading;
 use client::say::Button;
 use js_sys::{Array, JSON, Reflect};
@@ -32,11 +33,13 @@ pub enum Said {
     Here {
         page: f64,
         name: String,
+        hand: Hand,
     },
     /// A button on the phone was tapped.
     Tapped(Button),
-    /// Another player is to share the phone, by this name.
-    Adds(String),
+    /// Another player is to share the phone, by this name, and bowls with
+    /// this hand.
+    Adds(String, Hand),
     Joined,
     Left,
 }
@@ -105,6 +108,7 @@ fn text_of(v: &JsValue, key: &str) -> Option<String> {
 /// What `text` says, if it says anything this end understands.
 fn parse(text: &str) -> Option<Said> {
     let v = JSON::parse(text).ok()?;
+    let hand = || Hand::named(text_of(&v, "hand").as_deref());
     if let Some(r) = Reflect::get(&v, &"r".into()).ok().filter(|r| r.is_array()) {
         let readings = Array::from(&r)
             .iter()
@@ -130,13 +134,17 @@ fn parse(text: &str) -> Option<Said> {
     }
     if let Some(page) = number(&v, "page") {
         let name = text_of(&v, "name").unwrap_or_default();
-        return Some(Said::Here { page, name });
+        return Some(Said::Here {
+            page,
+            name,
+            hand: hand(),
+        });
     }
     if let Some(id) = text_of(&v, "do") {
         return Button::named(&id).map(Said::Tapped);
     }
     if let Some(name) = text_of(&v, "add") {
-        return Some(Said::Adds(name));
+        return Some(Said::Adds(name, hand()));
     }
     match text_of(&v, "peer")?.as_str() {
         "joined" => Some(Said::Joined),

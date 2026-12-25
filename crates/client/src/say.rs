@@ -3,7 +3,7 @@
 
 use game::{Game, Mark, Phase, Shot};
 
-use crate::lobby::{Lobby, MOST, Refused};
+use crate::lobby::{Hand, Lobby, MOST, Refused};
 use crate::phone::Hint;
 use crate::session::Session;
 
@@ -160,6 +160,24 @@ fn result(g: &Game) -> Words {
     }
 }
 
+/// Whether whoever bowls has yet to bowl a ball of this game.
+fn first(g: &Game) -> bool {
+    g.players()[g.bowler()].card.marks(0).is_empty()
+}
+
+/// How good bowlers with this `hand` do it.
+fn hook(hand: Hand) -> String {
+    let [aim, turn] = [hand.id(), hand.other().id()];
+    format!("To hook it, aim a little {aim} and turn your wrist {turn} as you swing")
+}
+
+/// Whether the screen shows how to stand: as someone lines up their first
+/// ball, until they swing.
+pub fn stance(s: &Session, bowler: Bowler) -> bool {
+    let lining = matches!(bowler, Bowler::Phone(_)) && s.aiming() && s.held.back < 0.1;
+    lining && s.game.as_ref().is_some_and(first)
+}
+
 /// What the screen says over the lanes.
 pub fn screen(s: &Session, bowler: Bowler) -> Words {
     let Some(g) = &s.game else {
@@ -183,9 +201,14 @@ pub fn screen(s: &Session, bowler: Bowler) -> Words {
                     );
                 }
                 Bowler::Awaiting => "Take the phone, and tap the button on it",
-                Bowler::Phone(Hint::Settle) => "Point the phone at the screen, and hold it still",
+                Bowler::Phone(Hint::Settle) => {
+                    "Stand in the middle, arm straight, phone at the centre pin. Hold still"
+                }
                 Bowler::Phone(Hint::Steady) => "Hold steady",
-                Bowler::Phone(Hint::Ready) => "Aim, then swing to bowl",
+                Bowler::Phone(Hint::Ready) if first(g) => {
+                    "Where you held still is dead centre. Point off it to bowl at an angle, then swing"
+                }
+                Bowler::Phone(Hint::Ready) => return Words::new(name, hook(s.hand())),
                 Bowler::Phone(Hint::Gentle) => "Too gentle. Hold still, then swing a little faster",
             };
             Words::new(name, hint)
@@ -282,19 +305,19 @@ pub fn phone(s: &Session, lobby: &Lobby, id: &str, bowler: Bowler) -> Page {
     }
     let words = match &g.phase {
         Phase::Aiming => match bowler {
-            Bowler::Phone(Hint::Ready) => Words::new(
-                "Swing!",
-                "Swing the way it should go. Turn your wrist to spin it. Grip firmly",
-            ),
-            Bowler::Phone(Hint::Steady) => {
-                Words::new("Hold steady", "Small movements aim the arrow")
+            Bowler::Phone(Hint::Ready) => {
+                Words::new("Swing!", format!("Grip firmly. {}", hook(s.hand())))
             }
+            Bowler::Phone(Hint::Steady) => Words::new(
+                "Hold steady",
+                "Point left or right of dead centre to bowl at an angle",
+            ),
             Bowler::Phone(Hint::Gentle) => {
                 Words::new("Too gentle", "Hold still, then swing a little faster")
             }
             _ => Words::new(
                 "Your turn",
-                "Point the top of the phone at the screen, and hold it still",
+                "Stand as if in the middle of the lane. Arm straight, phone pointed at the centre pin. Hold still: that is dead centre",
             ),
         },
         Phase::Celebrating(sweep) | Phase::Settling(sweep) => match sweep.mark {
@@ -331,7 +354,7 @@ mod tests {
             .into_iter()
             .take(players)
         {
-            lobby.join(id, name, false).unwrap();
+            lobby.join(id, name, Hand::Right, false).unwrap();
         }
         let mut s = Session::new(1, Quality::Low);
         s.start(Game::new(lobby.names(), Length::Five).unwrap());
@@ -379,6 +402,35 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_starts_on_the_side_of_the_hand_that_bowls_it() {
+        let (mut s, lobby) = table(2);
+        for (hand, told) in [
+            (Hand::Right, "aim a little right and turn your wrist left"),
+            (Hand::Left, "aim a little left and turn your wrist right"),
+        ] {
+            s.hands = vec![hand, hand.other()];
+            assert!(phone(&s, &lobby, "a", READY).words.line.contains(told));
+        }
+    }
+
+    #[test]
+    fn how_to_stand_is_shown_until_a_players_first_swing() {
+        let (mut s, _) = table(1);
+        let settling = Bowler::Phone(Hint::Settle);
+        assert!(stance(&s, settling) && stance(&s, READY));
+        assert!(!stance(&s, Bowler::Keys) && !stance(&s, Bowler::Awaiting));
+        s.held.back = 0.5;
+        assert!(!stance(&s, READY), "they have begun to swing");
+        s.held.back = 0.0;
+        s.throw(Throw::new(0.05, 0.5, 0.0));
+        while !s.aiming() {
+            assert!(!stance(&s, settling));
+            s.tick(0.1);
+        }
+        assert!(!stance(&s, settling), "they have bowled");
+    }
+
+    #[test]
     fn a_tie_names_everyone_who_shares_it() {
         let (mut s, _) = table(2);
         while !matches!(s.game.as_ref().unwrap().phase, Phase::Over) {
@@ -415,7 +467,7 @@ mod tests {
     #[test]
     fn a_shared_phone_has_only_its_own_players_buttons() {
         let (_, mut lobby) = table(2);
-        lobby.add("a", "Kim");
+        lobby.add("a", "Kim", Hand::Right);
         let s = Session::new(1, Quality::Low);
         let [a, b] = ["a", "b"].map(|id| phone(&s, &lobby, id, READY).buttons);
         let theirs = [Button::Bumpers(0), Button::Bumpers(2), Button::Remove(2)];
@@ -429,7 +481,7 @@ mod tests {
     #[test]
     fn a_phone_being_passed_does_not_bowl_until_it_is_taken() {
         let (_, mut lobby) = table(1);
-        lobby.add("a", "Kim");
+        lobby.add("a", "Kim", Hand::Right);
         let mut s = Session::new(1, Quality::Low);
         s.start(Game::new(lobby.names(), Length::Five).unwrap());
         s.skip();

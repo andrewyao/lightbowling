@@ -30,6 +30,24 @@
       #buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       #buttons > * { grid-column: 1 / -1; }
       #buttons > .half { grid-column: auto; overflow-wrap: anywhere; }
+      fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+      legend { padding: 0 0 8px; margin: auto; color: var(--muted); }
+      label { position: relative; }
+      label input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; }
+      label span { display: block; padding: 14px; border-radius: 16px; border: 2px solid transparent; background: rgba(255,255,255,0.09); font-size: 20px; font-weight: 800; }
+      label input:checked + span { background: var(--own); color: var(--on-own); }
+      label input:focus-visible + span { border-color: var(--ink); }
+      #steps { display: none; flex: 1; flex-direction: column; justify-content: center; gap: 14px; }
+      #steps ol { list-style: none; margin: 0; padding: 0; }
+      #steps li { display: none; }
+      #steps li.now { display: block; }
+      #steps svg { display: block; width: min(100%, 46dvh, 100dvh - 330px); margin: auto; }
+      #steps h2 { margin: 10px 0 4px; font-size: 28px; line-height: 1.1; }
+      #steps p { margin: 0; color: var(--muted); text-wrap: pretty; }
+      /* Drawn for a right arm. */
+      #steps[data-hand="left"] svg { transform: scaleX(-1); }
+      body.learning #steps { display: flex; }
+      body.learning :is(#middle, #join, #add, #buttons) { display: none; }
       .hidden { display: none !important; }
       body.flash { animation: flash 0.6s ease-out; }
       body.party { animation: flash 0.6s ease-out 4; }
@@ -41,17 +59,47 @@
     <h1>Light Bowling</h1>
     <div id="middle">
       <div id="say">This phone is your ball</div>
-      <p id="how">Hold it flat in your palm, screen up, its top toward the screen. Keep a firm grip: you'll swing it, but never let go.</p>
+      <p id="how">You'll stand as if in the middle of the lane, arm straight, and point it at the centre pin. Keep a firm grip: you'll swing it, but never let go.</p>
     </div>
     <form id="join">
       <input id="name" maxlength="12" placeholder="Your name" aria-label="Your name" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" required />
+      <fieldset>
+        <legend>Which arm do you bowl with?</legend>
+        <label><input type="radio" name="hand" value="left" required /><span>Left</span></label>
+        <label><input type="radio" name="hand" value="right" /><span>Right</span></label>
+      </fieldset>
       <button>Join</button>
     </form>
     <form id="add" class="hidden">
       <input id="other" maxlength="12" placeholder="Their name" aria-label="Their name" autocomplete="off" autocapitalize="words" enterkeyhint="done" required />
+      <fieldset>
+        <legend>Which arm do they bowl with?</legend>
+        <label><input type="radio" name="theirs" value="left" required /><span>Left</span></label>
+        <label><input type="radio" name="theirs" value="right" /><span>Right</span></label>
+      </fieldset>
       <button>Add them</button>
       <button type="button" class="quiet">Cancel</button>
     </form>
+    <section id="steps" aria-label="How to bowl">
+      <ol>
+      <li>
+        <svg viewBox="0 0 320 264" aria-hidden="true"><defs><path id="pin" d="M-2.4 0C-4-5-3.4-9-1.3-12-2.6-17 2.6-17 1.3-12 3.4-9 4-5 2.4 0Z"/></defs><rect x="82" y="8" width="156" height="88" rx="7" fill="#1b1138" stroke="currentColor" stroke-width="4"/><path d="M136 36h48l20 56h-88z" fill="#a9713f"/><g fill="#fff" opacity="0.75"><use href="#pin" x="139" y="36"/><use href="#pin" x="181" y="36"/><use href="#pin" x="146" y="39"/><use href="#pin" x="174" y="39"/><use href="#pin" x="153" y="42"/><use href="#pin" x="167" y="42"/></g><g transform="translate(160 47) scale(1.5)" fill="var(--own)"><use href="#pin"/></g><path d="M160 54V112" stroke="#fff" stroke-width="4" stroke-dasharray="2 9" stroke-linecap="round" fill="none"/><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M126 214l-9 46" stroke-width="13" opacity="0.6"/><path d="M190 210L162 150" stroke-width="14"/></g><path d="M120 214q0-14 16-14h48q16 0 16 14l-7 50h-66z" fill="currentColor" opacity="0.6"/><circle cx="160" cy="184" r="15" fill="currentColor"/><g transform="translate(160 136) rotate(0)"><rect x="-11" y="-19" width="22" height="38" rx="4" fill="var(--own)" stroke="#fff" stroke-width="2"/><path d="M-5-5L0-12 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+        <h2>Stand in the middle</h2>
+        <p>Stand as if in the middle of the lane, facing the TV. Arm straight, phone flat, its top pointing at the centre pin. Hold still: that is dead centre.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 320 264" aria-hidden="true"><rect x="82" y="8" width="156" height="88" rx="7" fill="#1b1138" stroke="currentColor" stroke-width="4"/><path d="M136 36h48l20 56h-88z" fill="#a9713f"/><g fill="#fff" opacity="0.75"><use href="#pin" x="139" y="36"/><use href="#pin" x="181" y="36"/><use href="#pin" x="146" y="39"/><use href="#pin" x="174" y="39"/><use href="#pin" x="153" y="42"/><use href="#pin" x="167" y="42"/></g><g transform="translate(160 47) scale(1.5)" fill="#fff"><use href="#pin"/></g><path d="M160 92L176 48" stroke="var(--own)" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M160 104V168" stroke="#fff" opacity="0.7" stroke-width="4" stroke-dasharray="2 9" stroke-linecap="round" fill="none"/><path d="M194 116L198 102" stroke="var(--own)" stroke-width="4" stroke-linecap="round"/><path d="M164 122q9-1 17 3m-6-7 7 7-8 4" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M126 214l-9 46" stroke-width="13" opacity="0.6"/><path d="M190 210L184 154" stroke-width="14"/></g><path d="M120 214q0-14 16-14h48q16 0 16 14l-7 50h-66z" fill="currentColor" opacity="0.6"/><circle cx="160" cy="184" r="15" fill="currentColor"/><g transform="translate(188 138) rotate(16)"><rect x="-11" y="-19" width="22" height="38" rx="4" fill="var(--own)" stroke="#fff" stroke-width="2"/><path d="M-5-5L0-12 5-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+        <h2>Point where it should go</h2>
+        <p>Point left or right of dead centre and the ball rolls at that angle. Swing your arm back and through to bowl. Grip firmly and never let go.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 320 264" aria-hidden="true"><rect x="62" y="8" width="196" height="166" rx="8" fill="#1b1138" stroke="currentColor" stroke-width="4"/><path d="M134 44h52l34 126H100z" fill="#a9713f"/><g fill="#fff"><use href="#pin" x="138" y="44"/><use href="#pin" x="152" y="44"/><use href="#pin" x="168" y="44"/><use href="#pin" x="182" y="44"/><use href="#pin" x="145" y="48"/><use href="#pin" x="160" y="48"/><use href="#pin" x="175" y="48"/><use href="#pin" x="153" y="52"/><use href="#pin" x="167" y="52"/><use href="#pin" x="160" y="56"/></g><path d="M160 164L188 104" stroke="#fff" stroke-width="4" stroke-dasharray="2 9" stroke-linecap="round" fill="none"/><path d="M188 104Q197 82 168 61m2 11-3-12 12 1" fill="none" stroke="var(--own)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="160" cy="164" r="8" fill="var(--own)" stroke="#fff" stroke-width="2"/><g transform="translate(160 236)"><rect x="-30" y="-5" width="60" height="10" rx="5" fill="currentColor" opacity="0.35"/><rect x="-30" y="-5" width="60" height="10" rx="5" fill="var(--own)" stroke="#fff" stroke-width="2" transform="rotate(-32)"/><path d="M42-14A46 46 0 0 0-30-34m12-6-13 6 6 12" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+        <h2>Turn your wrist to hook it</h2>
+        <p><span id="hook"></span> A spinning ball skids straight at first, then curves.</p>
+      </li>
+      </ol>
+      <button id="next">Next</button>
+    </section>
     <div id="buttons"></div>
     <div id="link"></div>
     <div id="sleepy" class="hidden">This phone may lock by itself. Set Auto-Lock to Never while you play, and turn off Low Power Mode.</div>
@@ -75,6 +123,9 @@
       const id = kept(mine) ?? Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
       keep(mine, id);
       $("name").value = kept("bowling name") ?? "";
+      const chosen = (form) => $(form).querySelector("input[type=radio]:checked")?.value;
+      const before = $("join").querySelector(`input[value="${kept("bowling hand") === "left" ? "left" : "right"}"]`);
+      before.checked = kept("bowling hand") !== null;
 
       let socket = null;
       let tries = 0;
@@ -82,7 +133,7 @@
       let moves = false;
       // Which loading of this page it is: the game listens to a new one afresh.
       const page = Math.random();
-      const here = () => send({ page, name: $("name").value });
+      const here = () => send({ page, name: $("name").value, hand: chosen("join") });
 
       // Straight to the game, when both are on one network: far quicker than
       // by way of the relay, which still carries the rest.
@@ -154,7 +205,7 @@
         };
       }
 
-      const LABELS = { start: "Start", five: "5 frames", ten: "10 frames", add: "Add a player to this phone", skip: "Skip them", again: "Play again", lobby: "End game", record: "Record moves" };
+      const LABELS = { start: "Start", five: "5 frames", ten: "10 frames", add: "Add a player to this phone", skip: "Skip them", again: "Play again", how: "How to bowl", lobby: "End game", record: "Record moves" };
       const HALF = ["five", "ten"];
       const LOUD = ["start", "skip", "again", "mine"];
 
@@ -173,7 +224,7 @@
         adding = on;
         see("add", on);
         see("buttons", !on);
-        $("other").value = "";
+        $("add").reset();
         if (on) $("other").focus();
         else $("other").blur();
       }
@@ -181,12 +232,43 @@
         e.preventDefault();
         const name = $("other").value.trim();
         if (!name) return;
-        send({ add: name });
+        const hand = chosen("add");
+        send({ add: name, hand });
         add(false);
+        teach(hand);
       };
       $("add").querySelector(".quiet").onclick = () => add(false);
 
+      // How to bowl, a step at a time, drawn for the arm that will.
+      const steps = [...$("steps").querySelectorAll("li")];
+      let taught = kept("bowling taught") !== null;
+      let step = 0;
+      function turnTo(n) {
+        step = n;
+        steps.forEach((li, i) => li.classList.toggle("now", i === n));
+        $("next").textContent = n === steps.length - 1 ? "Got it" : "Next";
+      }
+      function learning(on) { document.body.classList.toggle("learning", on); }
+      function teach(hand) {
+        const [aim, turn] = hand === "left" ? ["left", "right"] : ["right", "left"];
+        $("steps").dataset.hand = hand;
+        $("hook").textContent = `Good bowlers aim a little ${aim}, turn the wrist ${turn} as they swing, and let the ball curve back ${turn} into the pins.`;
+        turnTo(0);
+        learning(true);
+      }
+      $("next").onclick = () => {
+        if (step < steps.length - 1) return turnTo(step + 1);
+        taught = true;
+        keep("bowling taught", "yes");
+        learning(false);
+      };
+
       function show(s) {
+        const lobby = s.buttons.includes("start");
+        const how = () => teach(s.players[s.place].hand);
+        if (lobby && !taught && !document.body.classList.contains("learning")) how();
+        // Never over a ball about to be bowled.
+        if (s.moves || s.buttons.includes("mine")) learning(false);
         moves = s.moves;
         document.body.dataset.place = s.place;
         document.body.dataset.moves = s.moves;
@@ -200,7 +282,7 @@
         const now = JSON.stringify([s.buttons, s.frames, s.players, s.shared, s.place, s.over]);
         if (now === buttons) return;
         buttons = now;
-        $("buttons").replaceChildren(...s.buttons.map((id) => {
+        $("buttons").replaceChildren(...[...s.buttons, ...(lobby ? ["how"] : [])].map((id) => {
           const [name, place] = id.split(" ");
           const b = document.createElement("button");
           b.textContent = name === "lobby" && s.over ? "Change players" : LABELS[name];
@@ -212,6 +294,7 @@
           if (name === "mine") b.textContent = `I'm ${s.players[s.place].name}`;
           b.onclick = () => {
             if (name === "add") return add(true);
+            if (name === "how") return how();
             // It ends for everyone, so it takes a second tap.
             if (name === "lobby" && !s.over && !b.dataset.sure) {
               b.dataset.sure = "yes";
@@ -331,7 +414,9 @@
         if (!room) return say("Scan the code on the game's screen to join");
         $("name").value = $("name").value.trim();
         if (!$("name").value) return $("name").focus();
+        if (!$("join").reportValidity()) return;
         keep("bowling name", $("name").value);
+        keep("bowling hand", chosen("join"));
         $("name").blur();
         if (socket) return here();
         // iOS asks once, and only from a tap.

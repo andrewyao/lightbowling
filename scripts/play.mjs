@@ -142,18 +142,31 @@ const holding = () => {
     }));
   }, 1000 / 60);
 };
-const connect = async (name) => {
+const connect = async (name, hand = "right") => {
   const size = { viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true };
   const p = await (await browser.newContext(size)).newPage();
   watch(p, name);
   await p.addInitScript(holding);
-  await join(p, name);
+  await join(p, name, hand);
   return p;
 };
-const join = async (p, name) => {
+const join = async (p, name, hand) => {
   await p.goto(`${page}ball.html#room=${room}`);
-  if (name) await p.fill("#name", name);
+  await p.fill("#name", name);
+  await p.click(`#join label:has([value="${hand}"])`);
+  if (part === "party") await shoot("0-join", p);
   await p.click("#join button");
+  // Whoever is turned away is taught nothing.
+  await until(async () => (await p.isVisible("#steps")) || (await says(p)).includes("full"), 8);
+  if (await p.isVisible("#steps")) await learn(p, name === "Ana" || hand === "left" ? hand : null);
+};
+// Reads how to bowl, to the end, with a picture of each step if they are to
+// be `shot`.
+const learn = async (p, shot) => {
+  for (let n = 1; n <= 3; n++) {
+    if (shot) await shoot(`0-step-${n}-${shot}`, p);
+    await p.click("#next");
+  }
 };
 const says = (p) => p.evaluate(() => document.getElementById("say").textContent);
 const hears = (p, want, secs = 8) => until(async () => (await says(p)).includes(want), secs);
@@ -205,7 +218,10 @@ if (part === "shared") {
   const add = async (name) => {
     await ana.click('[data-do="add"]');
     await ana.fill("#other", name);
+    await ana.click('#add label:has([value="left"])');
     await ana.click("#add button:not(.quiet)");
+    check((await ana.getAttribute("#steps", "data-hand")) === "left", "and shown how to bowl with their own arm");
+    await learn(ana);
   };
   const seats = (want) => until(async () => (await text("seats")) === want, 5);
   await add("Oops");
@@ -228,15 +244,22 @@ if (part === "shared") {
   check((await hears(ana, "You're in")) && (await seats("Ana<i>Kim</i>Ben")), "and both have their seats back");
   await shoot("1-lobby");
   await shoot("1-lobby-phone", ana);
-  await ana.click('[data-do="five"]');
-  await tv.waitForSelector('#five[aria-pressed="true"]', { timeout: 5000 });
+  await ana.click('[data-do="ten"]');
+  await tv.waitForSelector('#ten[aria-pressed="true"]', { timeout: 5000 });
   await ana.click('[data-do="start"]');
 
+  // Three players and ten frames make the largest score sheet.
+  const clear = () => tv.evaluate(() => {
+    const [a, b] = ["#stance svg", "#sheet"].map((s) => document.querySelector(s).getBoundingClientRect());
+    return a.height > 0 && (a.top >= b.bottom || a.left >= b.right || a.right <= b.left);
+  });
   const passed = async (to) => (await hears(ana, `${to}'s turn`, 25)) && (await has(ana, "mine")) === 1;
   const blank = async (row) => (await sheet())[row].every((m) => m === "");
   // One player's frame: a ball or two, until the turn has gone on.
   const frame = async (p, row, nth, round) => {
     const done = async () => /[X/–]$|^\S \S$/.test((await sheet())[row][nth]);
+    check((await ready(p)) && (await clear()), "how to stand is shown clear of the score sheet");
+    await shoot(`2-stance-${row}`);
     for (let ball = 0; ball < 2 && !(await done()); ball++) {
       if (!(await bowl(p, round))) return false;
       await until(async () => (await done()) || (await says(p)) === "Swing!", 16);
@@ -271,7 +294,7 @@ if (part === "shared") {
   await finish();
 }
 
-const ben = await connect("Ben");
+const ben = await connect("Ben", "left");
 check(await hears(ben, "You're in"), "and the second");
 
 if (part === "lost") {
@@ -331,6 +354,7 @@ check((await sheet()).flat().every((m) => m === ""), "a swing out of turn does n
 check(await ready(ana), "Ana's line comes ready");
 await shoot("2-ready");
 await shoot("2-ready-phone", ana);
+check(await tv.isVisible("#stance"), "the screen shows Ana how to stand");
 
 const players = [ana, ben, cy];
 const seen = { strike: false, spare: false };
@@ -341,6 +365,13 @@ while (Date.now() < end && (await state()) !== "over" && !(seen.strike && seen.s
   for (const p of players) {
     if ((await says(p)) !== "Swing!") continue;
     tried += 1;
+    const first = (await sheet())[players.indexOf(p)][0] === "";
+    if ((await tv.isVisible("#stance")) !== first) wrong.push(`how to stand was ${first ? "not " : ""}shown on ball ${tried}`);
+    if (p === ben && first) {
+      check((await tv.getAttribute("body", "data-hand")) === "left" && (await says(p)) === "Swing!", "Ben bowls with the left");
+      await shoot("2-left");
+      await shoot("2-left-phone", ben);
+    }
     const rounds = [0.05, 0.062, 0.04, 0.0, 0.055, -0.05, 0.07, -0.062];
     if (await bowl(p, p === cy ? 0.45 : rounds[tried % rounds.length], { turn: tried % 4 === 3 ? 0.6 : 0 })) bowled += 1;
     if (bowled === 1) await shoot("3-rolling");

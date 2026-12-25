@@ -7,6 +7,7 @@ use game::{Event, Game, Hit, Mark, Phase, Shot, Sweep, Throw};
 use glam::Vec3;
 
 use crate::camera::Camera;
+use crate::lobby::Hand;
 use crate::party::Party;
 use crate::quality::Quality;
 
@@ -61,6 +62,8 @@ const SLOW: [f32; 2] = [0.10, 0.62];
 pub struct Session {
     pub game: Option<Game>,
     pub held: Held,
+    /// Which hand each player bowls with, by their place.
+    pub hands: Vec<Hand>,
     pub quality: Quality,
     pub seconds: f64,
     pub party: Party,
@@ -84,6 +87,7 @@ impl Session {
         Session {
             game: None,
             held: Held::default(),
+            hands: Vec::new(),
             quality,
             seconds: 0.0,
             party: Party::new(seed),
@@ -225,6 +229,11 @@ impl Session {
     /// Whose ball is out.
     pub fn bowler(&self) -> usize {
         self.game.as_ref().map_or(0, Game::bowler)
+    }
+
+    /// The hand of whose ball is out.
+    pub fn hand(&self) -> Hand {
+        self.hands.get(self.bowler()).copied().unwrap_or_default()
     }
 
     /// The ball and the pins now. A ball in the hand is not among them.

@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Light Bowling reads a swing</title>
+<style>
+:root {
+  --night: #120a26; --indigo: #221450; --violet: #372377; --walnut: #4a2c2a; --seam: #422725; --maple: #e3bd90; --mseam: #d3a878; --bark: #2a1420;
+  --pin: #fbf4ee; --sign: #ff4f9d; --tube: #6f8dff; --dim: #cfc0e6; --amber: #ffc35a;
+  --board: calc(100% / 39);
+  font: 17px/1.5 "Avenir Next", Avenir, "Segoe UI", "Noto Sans", "Helvetica Neue", sans-serif; color: var(--pin); background: var(--night);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.lane { width: min(1170px, 100% - 60px); margin: 0 auto; position: relative; }
+.boards { display: grid; grid-template-columns: repeat(39, minmax(0, 1fr)); }
+h1, h2, h3, .stages { font-family: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif; font-weight: 700; }
+h2, h3 { line-height: 1.12; margin: 0; text-wrap: balance; }
+h2 { font-size: clamp(1.8rem, 3.6vw, 2.7rem); }
+h3 { font-size: 1.25rem; }
+p { margin: .7em 0; max-width: 68ch; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
+code, pre { font: .86em/1.5 ui-monospace, Menlo, Consolas, monospace; }
+
+header { padding: 18px 0 14px; }
+h1 { grid-column: 1 / span 15; align-self: center; margin: 0; font-size: clamp(2rem, 3.6vw, 2.9rem); line-height: 1.05; color: var(--sign); text-shadow: 0 0 14px rgba(255, 79, 157, .55); }
+header p { grid-column: 16 / -1; margin: 0; font-size: .97rem; max-width: none; }
+
+.floor { background: repeating-linear-gradient(90deg, transparent 0 28px, var(--seam) 28px 30px), var(--walnut); border-inline: 30px solid var(--indigo); width: min(1230px, 100%); margin: 0 auto; }
+.floor .lane { width: 100%; }
+.stages { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 34px; list-style: none; margin: 0; padding: 12px 30px 8px; font-size: 1.15rem; background: var(--night); }
+.stages li { color: #a99bc4; padding-bottom: 3px; border-bottom: 3px solid transparent; }
+.stages li.now { color: var(--sign); border-color: var(--sign); }
+.controls { grid-column: 1 / span 12; padding: 16px 15px 22px 30px; display: grid; gap: 11px; align-content: start; }
+.watch { grid-column: 13 / span 16; padding: 16px 15px 22px; }
+.down { grid-column: 29 / -1; padding: 16px 30px 22px 15px; }
+canvas { display: block; width: 100%; }
+#arm { height: 232px; } #speed { height: 176px; margin-top: 8px; } #top { height: 548px; }
+#verdict { margin: 0; min-height: 6em; line-height: 1.4; }
+#verdict b { font-size: 1.3rem; display: block; }
+.field { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; font-size: .97rem; }
+.field input { grid-column: 1 / -1; }
+.field output { font-weight: 600; font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; height: 26px; margin: 0; accent-color: var(--amber); }
+input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--amber); }
+.check { display: inline-flex; gap: 9px; align-items: center; min-height: 40px; }
+button, select { font: inherit; color: inherit; min-height: 40px; padding: 5px 14px; border: 2px solid currentColor; border-radius: 3px; background: transparent; cursor: pointer; }
+select { background: var(--indigo); color: var(--pin); max-width: 100%; }
+button.main { background: var(--amber); border-color: var(--amber); color: var(--bark); font-weight: 600; }
+button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.tries button { min-height: 34px; padding: 2px 10px; font-size: .93rem; border-width: 1px; }
+.state { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; margin: 8px 0 0; font-size: .92rem; }
+.state div { display: flex; justify-content: space-between; gap: 6px; border-top: 1px solid rgba(251, 244, 238, .25); padding: 2px 0; }
+.state dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.small { font-size: .9rem; line-height: 1.4; margin: 6px 0 0; }
+
+.lit { color: var(--bark); background: linear-gradient(transparent, var(--maple) 96px), repeating-linear-gradient(90deg, transparent 0 28px, var(--mseam) 28px 30px), var(--maple); border-inline: 30px solid var(--indigo); width: min(1230px, 100%); margin: 0 auto; }
+.lit .lane, .dark .lane { width: 100%; padding: 64px 30px 70px; }
+.lit :focus-visible { outline-color: #7a1048; }
+#half { background: var(--maple); } #half .lane { padding-top: 10px; }
+.lit input { accent-color: #8c1552; }
+.lit button.main { background: var(--bark); border-color: var(--bark); color: var(--pin); }
+.dark { background: var(--night); width: min(1230px, 100%); margin: 0 auto; border-inline: 30px solid var(--indigo); }
+.dark .lane { background: none; }
+.spots { display: block; width: 100%; height: 46px; margin: 0 0 22px; }
+.head { grid-column: 1 / span 27; }
+.a { grid-column: 1 / span 12; padding-right: 20px; } .b { grid-column: 13 / span 14; padding-right: 20px; } .c { grid-column: 27 / -1; }
+.trio { margin-top: 26px; }
+.trio h3 output { display: block; font-size: 1.9rem; font-variant-numeric: tabular-nums; }
+.two { margin-top: 24px; align-items: start; } .two > :first-child { grid-column: 1 / span 12; padding-right: 26px; display: grid; gap: 16px; } .two > :last-child { grid-column: 13 / -1; }
+#fan { height: 330px; }
+table { border-collapse: collapse; width: 100%; margin: 14px 0 4px; }
+th, td { text-align: left; font-weight: 400; padding: 8px 12px 8px 0; border-bottom: 1px solid rgba(42, 20, 32, .35); vertical-align: bottom; }
+td { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+#lesson { font-size: 1.12rem; min-height: 4.6em; }
+
+.hall { display: grid; grid-template-columns: 1fr 1fr 1.7fr; gap: 26px 64px; margin: 26px 0; position: relative; align-items: start; }
+.place { display: grid; gap: 9px; border-top: 4px solid var(--violet); padding-top: 10px; }
+.part { text-align: left; border: 0; background: var(--indigo); min-height: 46px; line-height: 1.25; padding: 8px 14px; }
+.part[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--pin); }
+.part.live { background: var(--amber); color: var(--bark); }
+.told { min-height: 250px; } .told > :first-child { grid-column: 1 / span 17; padding-right: 26px; } .told > :last-child { grid-column: 18 / -1; }
+pre { margin: 0; padding: 14px 16px; background: var(--indigo); white-space: pre-wrap; overflow-wrap: anywhere; }
+ul.plain { padding-left: 1.1em; max-width: 74ch; } ul.plain li { margin: .5em 0; }
+@media (max-width: 1000px) {
+  h1, header p, .head, .controls, .watch, .down, .a, .b, .c, .two > *, .told > * { grid-column: 1 / -1 !important; }
+  header p { margin-top: 8px; } .floor, .lit, .dark { border-inline-width: 8px; }
+  .controls, .watch, .down { padding: 12px 14px; } .stages { padding: 10px 14px 6px; gap: 0 18px; font-size: 1.02rem; }
+  .watch { order: 1; } .controls { order: 2; } .down { order: 3; } .stages { order: 0; }
+  .lit .lane, .dark .lane { padding: 44px 14px 50px; } .lane { width: calc(100% - 30px); }
+  .hall { grid-template-columns: 1fr; gap: 24px; } .a, .b, .c, .two > *, .told > * { padding-right: 0 !important; margin-bottom: 20px; }
+  #arm { height: 200px; } #speed { height: 140px; } #top { height: 480px; } #verdict { min-height: 5em; }
+  .state { font-size: .84rem; gap: 0 16px; } #ball .lane { display: flex; flex-direction: column; } #ball .told { order: 1; margin-top: 18px; } #ball .hall { order: 2; }
+  .floor { background: var(--walnut); } .lit { background: var(--maple); }
+}
+</style>
+</head>
+<body>
+<header><div class="lane boards">
+  <h1>Hold still, then swing</h1>
+  <p>In Light Bowling a phone is the ball and a television is the lane. These are the game's own rules for reading a swing, ported from Rust. Shape a swing, then play it or drag through time to see what the game makes of each reading.</p>
+</div></header>
+
+<div class="floor"><div class="lane boards">
+  <ol class="stages" id="stages" aria-label="What the game thinks the phone is doing"></ol>
+  <div class="controls">
+    <div class="row"><button class="main" id="play">Play the swing</button><button id="mirror">Mirror it</button></div>
+    <p id="verdict" aria-live="polite"></p>
+    <div class="field"><label for="hold">Hold still first</label><output id="holdOut" for="hold"></output><input type="range" id="hold" min="0" max="1.5" step="0.05"></div>
+    <div class="field"><label for="aim">Then point the phone</label><output id="aimOut" for="aim"></output><input type="range" id="aim" min="-30" max="30" step="1"></div>
+    <div class="field"><label for="fast">Swing speed at its peak</label><output id="fastOut" for="fast"></output><input type="range" id="fast" min="1.5" max="7.5" step="0.1"></div>
+    <div class="field"><label for="side">Swing off to the side</label><output id="sideOut" for="side"></output><input type="range" id="side" min="-35" max="35" step="1"></div>
+    <div class="field"><label for="wrist">Turn the wrist</label><output id="wristOut" for="wrist"></output><input type="range" id="wrist" min="-90" max="90" step="5"></div>
+    <div class="row tries" id="tries" role="group" aria-label="Swings to try"></div>
+  </div>
+  <div class="watch">
+    <canvas id="arm" role="img" aria-label="The bowler's arm from the side, and the way the phone points from above"></canvas>
+    <canvas id="speed" role="img" aria-label="How fast the phone turns over time, with the speeds the rules compare it with"></canvas>
+    <div class="field"><label for="time">Time</label><output id="timeOut" for="time"></output><input type="range" id="time" min="0" max="1" step="any" value="1"></div>
+    <dl class="state" id="state"></dl>
+  </div>
+  <div class="down">
+    <canvas id="top" role="img" aria-label="The lane from above: the ball's path, and the pins"></canvas>
+    <p class="small" id="record"></p>
+  </div>
+</div></div>
+
+<section class="lit"><div class="lane boards">
+  <svg class="spots" style="grid-column:1/-1" viewBox="0 0 39 1.55" aria-hidden="true"><g fill="#7a4a35"><path d="M4.5 1.5l.35-1 .35 1zM9.5 1.2l.35-1 .35 1zM14.5 .95l.35-.95.35 .95z"/><path d="M19.15 .95l.35-.95.35 .95zM23.8 .95l.35-.95.35 .95zM28.8 1.2l.35-1 .35 1zM33.8 1.5l.35-1 .35 1z"/></g></svg>
+  <div class="head"><h2>Three numbers leave the hand</h2>
+  <p>The game keeps nothing of a swing but <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L80" data-anchor="pub struct Throw {">a direction, a power and a spin</a>. These are the ones from the swing above.</p></div>
+  <div class="boards trio" style="grid-column:1/-1">
+    <div class="a"><h3>Direction <output id="tAngle"></output></h3>
+      <p>The line is the way the phone pointed <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L69" data-anchor="const BEFORE: f64">0.12 s before the swing showed</a>, because the arm has already begun to pull it round by then. A swing to one side adds to it.</p>
+      <p>Some people aim with the whole body. Others turn only the phone and still swing at the screen. The rule measures the swing against both, and <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L158" data-anchor="line.min(straight).max(0.0)">only what goes past both counts</a>.</p>
+      <p id="offs"></p></div>
+    <div class="b"><h3>Power <output id="tPower"></output></h3>
+      <p>The fastest the arm came through, on a scale that starts at <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L77" data-anchor="const QUICK: f32">2.6 radians a second</a> and is full at <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L78" data-anchor="const HARD: f32">6.2</a>. A radian is about 57 degrees. The comment beside those numbers says an arm let fall from level comes through at about 5.5, so nobody needs to swing hard enough to lose the phone.</p>
+      <p>The ball goes when the arm <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L81" data-anchor="const SLOWS: f32">slows to 72% of its fastest</a>, or passes 0.55 radians above where it was lined up. Power sets a speed of <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L33" data-anchor="pub const SPEEDS: [f32; 2]">5.5 to 9 metres a second</a>.</p></div>
+    <div class="c"><h3>Spin <output id="tSpin"></output></h3>
+      <p>How far the wrist turned on the way through. The first <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L88" data-anchor="const STRAY: f32">0.26 radians are ignored</a>, about 15 degrees.</p>
+      <p>A real ball skids and then hooks late. This one <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L70" data-anchor="const CURVE: f32">curves evenly from the hand</a>. The sideways push grows with <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L430" data-anchor="self.throw.spin * CURVE * self.throw.speed().powi(2)">the square of the speed</a>, so the same spin draws the same curve at any speed.</p>
+      <p>This page describes commit ebc3acf. Later versions skid first and hook late.</p></div>
+  </div>
+  <div class="head"><p>There is no compass in this part. Halfway through a swing the phone points at the floor, where a compass bearing means little. So once a swing starts, the code follows <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L431" data-anchor="let turned = p.turn(&amp;last);">the turn from each reading to the next</a>, about two axes: across the bowler for the swing, and along the phone for the wrist.</p></div>
+</div></section>
+
+<section class="lit" id="half"><div class="lane">
+  <h2>Take away the half second</h2>
+  <p>A phone's sensors can say which way it points. They can't say where the television is. The game's answer is to ask for <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L57" data-anchor="const SETTLES: f64">half a second of stillness</a>, and then call that direction <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L373" data-anchor="self.straight = round;">straight down the lane</a>.</p>
+  <p>Here 41 bowlers each begin with the phone turned away from the screen, from 40 degrees left to 40 degrees right. They wait a moment, come round to the screen, hold still for 1.5 s, and swing dead straight without looking at the arrow on the lane. Every ball should hit the front pin.</p>
+  <div class="boards two">
+    <div>
+      <div class="field"><label for="wait">Stillness the changed rule asks for</label><output id="waitOut" for="wait"></output><input type="range" id="wait" min="0" max="1" step="0.05" value="0"></div>
+      <div class="field"><label for="away">They stay turned away for</label><output id="awayOut" for="away"></output><input type="range" id="away" min="0" max="1" step="0.05" value="0.2"></div>
+      <div class="field"><label for="one">Follow the bowler who starts at</label><output id="oneOut" for="one"></output><input type="range" id="one" min="-40" max="40" step="2" value="20"></div>
+      <p class="small" id="oneSays"></p>
+    </div>
+    <div>
+      <canvas id="fan" role="img" aria-label="Two lanes from above, with the paths of 41 balls under each rule"></canvas>
+      <table><thead><tr><th scope="col">Rule</th><th scope="col">Average miss at the pins</th><th scope="col">Off the lane</th><th scope="col">Line ready after</th></tr></thead><tbody id="tally"></tbody></table>
+    </div>
+  </div>
+  <p id="lesson" aria-live="polite"></p>
+  <p>The half second has a limit. It can't tell that the phone faces the screen. It only trusts that people who hold still for that long mean it. Stay turned away for 0.6 s and the game's own rule fails just as badly as no rule. What is left then is <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/alley.rs#L509" data-anchor="pub fn arrow(angle: f32">the arrow on the lane</a>, which shows the wrong line before the swing, and small movements that <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L388" data-anchor="round += short(now - aimed)">steer it back</a>.</p>
+  <p>A longer wait would cover longer looks away, and every ball of every player would pay for it.</p>
+</div></section>
+
+<section class="dark" id="ball"><div class="lane">
+  <h2>One ball, from Ben's hand to the score</h2>
+  <p>Ana and Ben are playing. All the rules run in the television's browser. A phone only reports how it is held, and shows what it is told. Step through one ball, or select a part to see its job. The readings and the throw come from the swing at the top.</p>
+  <div class="row">
+    <button id="prev">Previous step</button><button class="main" id="next">Next step</button>
+    <label for="who">Phones</label><select id="who"><option value="two">Ana and Ben have one each</option><option value="shared">Ana and Ben share one</option></select>
+    <label class="check"><input type="checkbox" id="lan"> The phones are on the television's network</label>
+  </div>
+  <div class="hall" id="hall">
+    <div class="place"><h3>In the hand</h3><button class="part" data-part="ben">Ben's phone, ball.html</button><button class="part" data-part="ana">Ana's phone, ball.html</button></div>
+    <div class="place"><h3>Cloudflare</h3><button class="part" data-part="relay">The room, relay/src/index.js</button></div>
+    <div class="place"><h3>The television's browser</h3><button class="part" data-part="link">link.rs, a line to each phone</button><button class="part" data-part="lobby">lobby.rs, who plays by which phone</button><button class="part" data-part="phone">phone.rs, a swing into a throw</button><button class="part" data-part="lane">lane.rs, the ball and the pins</button><button class="part" data-part="score">game.rs and score.rs, turns and scores</button><button class="part" data-part="draw">session.rs and frame.rs, the picture</button></div>
+  </div>
+  <div class="boards told" aria-live="polite"><div><h3 id="stepTitle"></h3><p id="stepText"></p><p><a id="stepLink" href="#">Read the code</a></p></div><pre id="stepWire" tabindex="0" aria-label="The data at this step"></pre></div>
+</div></section>
+
+<section class="lit"><div class="lane">
+  <h2>What this page leaves out</h2>
+  <ul class="plain">
+    <li>The hand is made up, after <a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L593" data-anchor="fn swung(round: f32, back: f32, secs: f32, wrist: f32)">the one in the project's own tests</a>. It always draws back 80 degrees and swings as smoothly as an equation. People don't.</li>
+    <li>The port follows phone.rs rule for rule. I played 540 swings, 132,721 readings, through it and through the Rust code. They agreed on every stage and on all 373 balls bowled, and no direction, power or spin differed by more than 0.0002.</li>
+    <li>The ball's path is ported and stays within 1 mm of the real one as far as the pins or the lane's edge. The pins are not ported. They are solid bodies in <a href="https://rapier.rs">Rapier</a>, a physics library. I ran 9,045 throws through the real crate and stored which pins fell, and the page shows the stored throw nearest to yours.</li>
+    <li>The nearest throw is a guess at yours. On 500 random throws it gave the right count 55% of the time and was within one pin 88% of the time. A small change of line can change what falls.</li>
+    <li><a href="https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L384" data-anchor="fn rail(world: &amp;mut r::PhysicsWorld)">Bumpers</a> are missing, and so are the keyboard controls, second balls and the ten-frame game.</li>
+  </ul>
+  <p><a href="BLOG.md">Read the post about it</a>, or see the <a href="https://github.com/andrewyao/lightbowling">source on GitHub</a>.</p>
+</div></section>
+
+<script type="application/json" id="anchors">{"https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L80":"pub struct Throw {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L69":"const BEFORE: f64","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L158":"line.min(straight).max(0.0)","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L77":"const QUICK: f32","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L78":"const HARD: f32","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L81":"const SLOWS: f32","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L33":"pub const SPEEDS: [f32; 2]","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L88":"const STRAY: f32","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L70":"const CURVE: f32","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L430":"self.throw.spin * CURVE * self.throw.speed().powi(2)","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L431":"let turned = p.turn(&last);","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L57":"const SETTLES: f64","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L373":"self.straight = round;","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/alley.rs#L509":"pub fn arrow(angle: f32","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L388":"round += short(now - aimed)","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L593":"fn swung(round: f32, back: f32, secs: f32, wrist: f32)","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L384":"fn rail(world: &mut r::PhysicsWorld)","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L296":"batch.push([","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L294":"if (!moves) { batch = []; return; }","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/relay/src/index.js#L23":"const PHONES = 6;","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/link.rs#L46":"pub enum Heard {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/lobby.rs#L12":"pub struct Seat {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L321":"pub fn read(&mut self, r: Reading) -> Option<Throw> {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L61":"const STEP: f32 = 1.0 / 240.0;","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/score.rs#L29":"pub struct Card {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/session.rs#L133":"fn pace(&self) -> f32 {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L184":"send({ add: name });","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/relay/src/index.js#L8":"// What a phone says reaches the game as","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/lobby.rs#L69":"pub fn awaits_phone(&self, place: usize) -> bool {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/web.rs#L37":"const TAKES: f64 = 1.0;","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/say.rs#L309":"moves: matches!(g.phase, Phase::Aiming),","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L297":"if (batch.length >= (direct","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/link.rs#L333":"how.set_max_retransmits(0);","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/relay/src/index.js#L112":"this.send(\"game\", `${tag}:${message}`);","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/web.rs#L620":"if bowls && conn.phone.is_idle() {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L92":"pub fn new(angle: f32, power: f32, spin: f32) -> Throw {","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/web.rs#L358":"self.relay.send(id, &message);","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L65":"const AHEAD: usize = 5;","https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/score.rs#L117":"pub fn totals(&self) -> Vec<Option<u32>> {"}</script>
+<script type="application/json" id="pins">["4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000000400400400400400400400400400400400481481c81c81c81c81c80c80c80c80c80c80c80c81c806e3ea07a07a07e17a35a3da15a3da15a1da3da3da3da3fa2fb3cb3cf1cf3ef3ef3ff3ff2bf3ef2ff3ff3ff3ff3ff1df3db39f19f19f1973bf3ff3ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3a733f3373e53e53bc3743f43f43f43b43b43f43f43b43bc3bc23e2be23c","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400401581481c81c81c81c81c80c80c80c80c80c80c80c81c804826a0fa27a07e17a3fa1da3da3da1da3da3da3da3da2da3cb3cb1cb1cf1ef3ef3ff3ff2bf2bf3bf3ff3ff3ff1ff1df3fb19f3df19f1f71bf3b73bf3ff3ff3ff3ff3ff1ff36f3ff3ff3b73af3b73273253fc3fc3f43f43f43b43f43f43f43f43bc3bc2fc23c33c23c26e2262203203203203203203203203203203e03a03a03e0","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400581483c81c81c83c81c80c80c80c80c80c80c80c80c804826a0fa0fa07e07e37a1da35a15a1da1da3da3da3da2da3ca3cb1cb3ef1ef1cf3ff3ff3ff2ff3bf3ff3ff3ff3ff1df1fb39f1df19f3d71ff3b73ff3ff3ff3ff3ff3ff1ff1ff3ff3ff3bf32f36f3273e53253e43f43f43f43f43b43f43b42b42b43bc2fc23c2bc22c22c23e3a03203203203203203203203203203e03a03a03e02a02b0200200200200200200200200000000400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000400400400400400400400400400401581481c81c81e81c81c80c80c80c80c80c80c80c80c804804e0fa07a17e17e17a1fa15a1fa3da1da1da3da3da3da0fa3cb3cb3ff2ef1cf3ef3ff3ff2bf3bf3ff3ff3ff3ff3ff1df3bb1df39f1f73b73ff3bf3bf3ff3ff3ff3ff3ff17f37f3ff3ff3af32f3273ad3253243743743f43f43f43b43f42b42f43bc2fc3be23c23c23c2262203203203203203203203203203a03a03a83b03e03e02b0200200200200200200200200200000000400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000400400400400400400400400400400581c83c81c81e81c81c80c80c80c80c80c80c80c80c804804e26a07a0fa1fe37a3fa15a35a3da1da3da3da3da3da2fa0cb3cb1cb1cf1cf1ef3ff3ff2ff3ff3ff3ff3ff3ff3ff1ff1fb39f1df1973b71ff3bd3bf3ff37f3ff3ff3ff3ff16f3ff3ff3af3a73a73e53253253743f43fc3f43f43b43f42b42b43bc2fc2be23c33c26c26e2203203203203203203203203203a03a03e03a03e02a0238200200200200200200200200200300000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004000000000400400400400400400400400401583c83c81d81d81c83c80c80c80c80c80c80c80c80c804804e06a0fa07a07e17a3da15a3da3da3da1da3da3da2da2da0fa0cb1eb0cf1ef1ef3ff3ff2ef3bf3bf3ff3ff3ff3ff3ff1ff1bf1df1bf1b73f73fd3b73ff3ff3ff3ff3ff1ff17f3ff3ff3ef3af32f3e73e53e537c3f43f43f43f43b43f42f42f43bc2bc2be2be27c33c2262203203203203203203203203203a03a03e83a03a03a0230200200200200200200200200200200000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004000000000400400400400400400400401581483c81c83c83c80c80c80c80c80c80c80c80c80c81c826e06a26a17a07a37a1fa15a35a1da3da1da3da3da3da3da0ca0cb1cb0cb0ef1cf1ff3ff3ff3bf3bf3ff3ff3ff3ff3ff3ff1df1bf1f71f73b71f73bd3b73ff37f3ff3ff1ff17f37f3ff3ff3a73a73ef3e53e53e43743f43f43f43b42b43b42b43b42bc2bc23e23c33c26c2203203203203203203203203203a03a03a83e03e03a02b0200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","3c81c81c83c80c80c80c80c80c80c80c80c80c804804e26e07a07a07a37a1fa1fa3da1da3da3da1da3da3da3da3fa3fa0cb3cf1cf1ef3ff3ff3ff3ef3bf3ff3ff3ff3ff3ff3ff1df1bf19f1b73b71b73bd3b73bf3ff3ff3ff3ff17f3ff3ff3ff3ef3af3a73e53e53e53743f43fc3f43f42b43f42b43b42bc2bc27e27c23c26c2203a03203203203203203203203a03a03a83a03a02a0230200200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","07a17e07e1fa1fa3da3da1da3da1da1da3da3da2fa3fa3cb3cb1df0ff1cf1df3ff2ff3bf3ff3ff3ff3ff3ff3ff1ff1df1971b73b73b73b53b73ff3ff3ff3ff3ff1ef17f3ff3ff3ef3af3ef3e73e533d3243f43f43f43f42f43f42b43b42f42bc23e33c23c3ac22e3a03203203203203203203203a03a03a83a03a02a02b2200200200200200200200200200200200000000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000000400400400400400400400400400400400581481c81c83e81c83c80c80c80c80c80c80c80c80c81ce1ea07a17a07e17a37a1da15a3da1da1da3da3da3da2fa3cb3cf0cf1ef1cf2ef3ff3ff2bf3ff3ff3ff3ff1ff1df1fb39b19f1df39f3bf3b73ff3ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3bf3af3bf3253253fc37c3f43f43f43f43b43f43f42bc3fc3fc2fc3bc2bc","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400400581483e83c83e81c83c80c80c80c80c80c80c80c80c81ce0ea07a07a07e17a17a3da15a3da1da3da3da3da3da2da3cb2db1cf1ef1cf3ef3ff2ff3ff3ef3ff3ff3ff3ff1df3df1db3df19f09f1971b73b73ff3ff3ff3ff3ff3ff3ff17f3ff3bf3bf3a73b73e73e532537c3f43f43f43f43f43f43f43b43bc3fc2fc2bc23c33c3ec2262203203203203a03203203203203a03e03e83e03e8","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000400400400400400400400400400400401581483c81c83e81c83c80c80c80c80c80c80c80c80c81c81ea06a17a17e17a17a3da35a3da3da1da3da3da3da2da3ca2db3cb1ef1ef1cf3ef3ff2ff3af3ff3ff3ff2ff3ff1ff1df3df1df39f39f1d73bf3bf3ff3ff3ff3ff3ff1ff36f3ff37f3b73a733f3a73253253e43f43f43f43f43f43b43b42b43bc3bc2bc23e33c33c26e26e2203203203203203203203203203e03a83e03b03e03e02a0200200200200200200200200000000400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000400400400400400400400400400401581c81c81c83d81c83c80c80c80c80c80c80c80c80c81c806e06a17a07a37a17a3fa15a15a3da1da1da3da3da3da2fa0cb3cb0cf3ef3ef3ef3ff2ff3ef3ff3ff3ff3ff3ff1df1df3db1bf19f3d71ff3bf3bf3ff3ff37f3ff3ff3ff1ff37f3ff3ff3af3af3273ad3e53fc37c3f43f43f43bc3b43b42b42fc3bc2bc2bf23c23c23c2263a03203203203203203203203203203e03f83b03e03e02b0200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400400401581c81c83e83d83c83c80c80c80c80c80c80c80c80c80c806e06a07a07a0fa17a37a1fa35a1da1da1da3da3da3da2da0cb2fb3cb1ef1ef1cf3ff3ff3ff3ff3ff3ff3ff3ff3ff1ff1df39f19f3973b71d73b73ff3ff3ff3ff3ff3ff3ff36f3ff3ff3af3af3af3e537d33c3f43f43f43f43b43f43b42f42f42bc2fc33c23c23c23c22e3203203203203203203203203203e03a03f03a03e03a02f0200200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400401583c83c81d83d83c81c80c80c80c80c80c80c80c80c81c806e07a07a07a17e07a37a35a15a1da1da1da3da3da2da2fa3fa3cb1eb0cf1ef1cf3ff3ff2ff2bf3ff3ff3ff3ff3ff1df1df1ff3ff1d71f73ff3fd3b73bf3ff3ff3ff3ff3ff1ef3ff3ff3ef3af3ef3373e537d37c3f43f43f43f43f43f42b43bc3bc2fc2fc23c23c23c22e3a03203203203203203203203e03e03a03f03f03a02a02b0200200200200200200200200200200000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004000000000400400400400400400400401483c83c81d83c83e80c80c80c80c80c80c80c80c80c804806e26a2fa0fa07e17a1fa1fa35a1da1da3da3da3da3da3da3ca0cb0cb1cf2ff1ff1df2ff3ff2ef3bf3ff3ff3ff3ff3ff3df1df3df1f71f73b71f73b73f73ff3ff3ff3ff3ff1ef37f3ff3ff3a73a73af3e53f53e43743f43f43f43b43b43f42b43fc2bc2bc2bc2bc23c3ac3a03203203203203203203203203a03a03e03e03e02a02f0200200200200200200200200200200200000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","1c81c83e83c81c80c80c80c80c80c80c80c80c804806e3ea0fa07a17a37a3fa3da3da3da3da3da3da3da3da3da2fa3cb3cb3cf2ff1cf1ff1ff3ff2bf3ff3ff3ff3ff3ff3ff3ff1df19f1df1b71f71f73b533f3f73ff3ff3ff37f37f3ff3ff3ff3ef3af3ef3a737d3e53fc3743f43f43b43b42f42b43f42fc2bc23e23c23c32c3a63203203203203203203203203a03a03e03a03a02a0230200200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","17a17a37a1fa1fa37a3da3da3da3da3da3da3da3fa3fa0cb0cb1ff1ef1cf1ff3ff3ff3bf3ff3ff3ff3ff2ff3ff1ff1df3ff1f73f71b71fd3bd3b73ff3ff3ff3ff3ff1ff3ff37f36f3af3a73a73f73e533c3f43f43fc3f43b43f42f43b42bc2bc23e2bc23c32c3a63203203203203203203203203e03a03e83a03a02a0230200200200200200200200200200200200000000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000e00400400400400400400400400400400401583c83c83dc3e81e81c80c80c80c80c80c80c80c80c81ce0ea0fa2fa07e37a37a3da15a3da1da3da3da3da3da2da3fb3cf0cf1ef1cf1ff3ff3ff3ff3ff3ff3ff3ff3ff1df1fb3fb19f1df09f3ff3bf3f73ff3ff3ff3ff3ff3ff3ff3ff3ff3bf3bf37f3af3253e533c37c3f43f43b43f43f43f43f43b43fc3fc2fc2bc33c","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400401583c81e83dc3e83e81e80c80c80c80c80c80c80c80c81ce2ea0fa0fa17a17a17a1fa15a3da1da3da3da3da3da3da2fb3fb3cf1ef1ef1ef3ff3ff3bf3ff3ff3ff3ff3ff3ff0df1db1df1df1df3f71bf3bf3ff3ff3ff3ff3ff3ff3ff16f3ff3ff3ff3af3a73a732537c3fc3f43f43f43b43b43f43f42f42b43fc2fc2be37c27c22e2263e03203203203203203203203203203e83e83b03e0","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400401583c81e81dc3e83e81e80c80c80c80c80c80c80c80c83c83ea0fa37a07a37a37a3fa3da35a1da3da1da3da3da2da2fb2fb3eb1ef1cf1ff3ef3ff3ff2ff3ff3ff3ff3ff1ff1ff1fb3df1df3df3d73b73bf3ff3ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3a73af3373ed3253fc3743f43f43f43f43f43f42f43bc3bc23c2bc27c23c23e22e3a83203203203203203203203203a03a83a83f03e02a02a0200200200200200200200200200000400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400400400401583c83c83c83e81e83c80c80c80c80c80c80c80c80c81c82ea1fa2fa37a37a17a3fa3da15a3da3da1da3da3da3da2fa3cb3cb1ef1ef1ef3ff3ff3ff3bf3ff3ff3ff3ff3ff3ff1df1fb39f3df3bf3f73ff3bf3ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3a73b73373ad3253bc3f43743f43f43f43f43f42b43fc3fc2bc2be23c23c22c2263a03203203203203203203203e03a03a83e83a03e02a02a0200200200200200200200200200200000000400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400400401481c83c83e83e83c81c83c80c80c80c80c80c80c80c81c82ea06a2fa17a07e17a1fa3da15a1da1da3da3da3da3da3da3cb1fb1eb1ef1cf1ff3ff3ff3ef3bf3ff3ff3ff3ff3ff3df1df3ff1971bf3973ff3bf3bf3ff3ff3ff3ff3ff1ff36f3ff3ff3af3af3af3ad33d3e53743f43f43f43b43b43f42b43b43bc2fc2fe2fc3bc22c36c3e03203203203203203203203a03e03e03e83e83e03e02a0200200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004000000000400400400400400400400400400401481483c83e83e81c81c83c80c80c80c80c80c80c80c81c804e06a07a37a17e17a1fa1fa35a1da3da3da3da1da2da3da1fa0cb1eb0cf1ff1cf1ff3ff3ff3bf3ff3ff3ff3ff3ff3ff1df3ff1df1bf3f73f73bd3ff3ff3ff3ff3ff3ff3ff17f3ff3ff3a73bf3bf3af3ed3e537c3f43f43f43f43b43b42b43b43bc2bc2fc2bc37c3bc36c3a83203203203203203203203203a03e83e83e03e03e02f0200200200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004000000400400400400400400400400401481481c83e81e83c81c80c80c80c80c80c80c80c80c81c81de27a07a2fa17a07a1fa3fa35a3da3da3da3da3da3da3da2fa0cb3eb0cf1cf1cf1ff1ff3ff3af3ff3ff3ff3ff3ff3ff3ff1ff19f3f73f73b73f73bd3bf3ff3ff3ff3ff3ff17f3ff3ff3ff3bf3af3af3ed3fd37d3743f43f43f43f43b43f43f43bc2bc2bc23c2bc33c36c3a03203203203203203203203203a83e83e83b03e83e02f0200200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","3c81dc3e83e80c80c80c80c80c80c80c80c80c83c804e06e0fa2fa17e17e3fa17a1da3da3da1da1da3da3fa3da2fa2fa0cb1ef1ef1ef1ef3ff3ff2af3ff3ff3ff3ff3ff3ff3ff1df1bf3ff3b73b73b73b53b73bf3ff3ff3ff3ff37f1ff3ff3ff3bf3af3bf3e73fd3bd3f43f43f43f43f43f43f43b43bc2fc2fc2bc33c33c36c3ae3203203203203203203203203a83e83e83a03e83e02b0200200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","0fa17a37a3fa1fa1da3da3da3da3da1da3da3da2fa0fa3cb0cb2ff3ff1ef1ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3df1ff3bf1773f71b73fd3bd3bf3ff3ff3ff3ff3ff3ff3ff37f3bf3af3af3273f73fd3fc3f43f43f43f43b43f42f43f42bc2fc23e23c23c32c3a63203203203203203203203203a03a83e83b83e03e02b0200200200200200200200200200200200308000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000000400400400400400400400400400400400401481c83c81dc3f83e80c80c80c80c80c80c80c80c80c82ee0fa3fa07e37a37a17a3fa3da3da3da3da3da3da3da3fa3db3ff3ff2ff3ef3ef3ff3ff3ff3ef3ff3ff3ff1ff1df1fb3db3df1df3df3b73bf3f73ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3af3ff3bd36d32537c3743743f43f43b43f43f43f42b43bc3fc23e2fc2bc","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400400401481c81dc1c83d83e80c80c80c80c80c80c80c80c80c804e0fa1fa07e27a37a37a3fa3da3da35a3da3da3da3da2da2db2ff3ff3ff1ef1ef3ff3ff3ff3bf3bf3ff3ff3ff3ff3df1db1df3df2df1df1ff3bf3ff3ff3ff3ff3ff3ff3ff1ff3ff3ff3ff3ff3af3253e537c37c3f43f43f43f43f43f43f42fc3bc3fc2fc23c37c3bc26c22e3a03203203203203203203203203a03e83e83e03e0","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000400400400400400400400400400403400401c81481c83dc1d83e83c80c80c80c80c80c80c80c80c83ce0fa1fa2fa17a37a37a1fa3da3da1da1da3da3da3da3da2db3cb3ff3df1ef1ef3ff3ff3ff3bf3ff3ff3ff3ff3ff3ff3df19f1df3df1df1973b73bf3ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3bf3ff3f732532537c3f43f43f43f43f43f43f42fc3bc3fc2fc37c3fc37c22e2263a03203203203a03203203203e03a83a83e83e83e83e02b8200200200200200200200200200000000400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000400400400400400400400400400400401481c81c83ec1d81c80c80c80c80c80c80c80c80c80c80482fa1fa2fa07a17a37a3fa3da3da3da3da3da3da3fa3da2fa2fb1ff1ff3ff3df3ef3ff3ff3af3bf3ff3ff3ff3ff3ff1df1db3df39f3ff1ff1bf3ff3ff3ff3ff3ff3ff1ff1ef3ff3ff3bf3ff3ff3b73ff3fd3fc3f43f43f43f43f43f43f43f43fc3fc2fc2bc37c37c3bc3ae3a83203203203203203203203203e83e83e03e83e03e02b0200200200200200200200200200200000000400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400400400401481c83c83e83e83e83e80c80c80c80c80c80c80c80c81c806e3fa0fa0fe37a37a1fa3fa3da3da1da3da3da3da3da2da3fb0cb1ef3ef1ff1ef3ff3ff3ff3bf3ff3ff3ff3ff3ff3ff1ff19f39f1bf1971b73b73ff3ff3ff3ff3ff3ff1ff3ff3ff3bf3bf3af3af3bf3253e53f43f43f43f43f43f43f43f43bc3fc2fc2bc33e37c3fc22e3a83203203203203203203203203a83e83e83e83e03a02a0200200200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004000000000400400400400400400400400400401581c83c83e83e83e83e80c80c80c80c80c80c80c80c81c81ee1fa2fa2fa17a17a3fa3fa3da3da3da3da3da3da3da3da3fa3fb3cf1ff3ef1ff3ff3ff3ff2bf3bf3ff3ff3ff3ff3ff3ff1bf3bf3bf3f73f73b53bf3ff37f3ff3ff3ff1ff1ef3ff3ff3bf3b73ff36f37f3fd3fc3f43f43f43f43b43b43f42f43fc2fc2bc2bc37c3fc3fc2203203203203203203203203203e03e83a83b03a02a02a0200200200200200200200200200200200000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004000000000400400400400400400400400403583c81e83e83e83e81c83c80c80c80c80c80c80c80c81c804e06e2fa2fa37a37a1fa1fa37a3da3da3da3da3da3fa3da2fa0cb0cb3df3ff3ff3ef3ff3ff3ef3bf3ff3ff3ff3ff3ff3ff1ff1d73b73f73b71b73bf3ff3ff3ff3ff3ff1ff1ff3ff3ff3af3ef3af3373ff3e537d3f43f43f43f43b43f43f43f43fc2fc2fe2bc33c33c37c3a63203203203203203203203203203e83b03b03f22a02a0200200200200200200200200200200200200000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","3c83c83e83c83c83c80c80c80c80c80c80c80c81c804e26a0fa2fa17a37a1fa3fa17a3da1da3da3da3da3da3da3fa2fa3cb0cb3ff2ff3ff3ff3ff3bf3ff3ff3ff3ff3ff3ff3ff3df1bf1ff3771b73b73b53b73ff3ff3ff3ff1ff1ef3ff3ff3ff3af3af3bf3ff37f3753f43f43f43f43f42f43f43f43fc2fc2fc2fc23e3bc33c2263203203203203203203203203e03a83b03b03fa3a02a0200200200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","17a37a27e3fa3fe35a3da1da3da1da3fa3da2da2da2fa3cb0eb1eb3cf1ef3ff3ff2ff3bf3ff3ff3ff3ff3ff3ff1df3df1df1f71b71b73b53bd3ff3ff3ff3ff3ff3ef1ff3ff3ff3bf3af3bf3ff3ff3f537c3f43f43f43f43f43f43f43bc2fc2fc2fc23e3fc37c32e3203203203203203203203203a03e83b23b23a03a82a0200200200200200200200200200200200200000000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000000400400400400400400400400400400400401c81c83c83e83e83e83e81c80c80c80c80c80c80c80c81ee0fa07a07a37a37a17a3fa35a3da1da1da3da3da3da0fa2fb1ff3ef1ef1ef3ef3ff3ff2af3ff3ff3ff3ff3ff3df1df3db1df3df3df3ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3bf3bf32532537c37c3f43f43b43f43f43f43b42f43fc3fe27e23c2bc","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000000400400400400400400400400400400400401c81c83c81e83e83e83e80c80c80c80c80c80c80c80c81ce1fa27a0fa37a37a37a3fa35a3da1da3da3da3da3da3da2fb3fb3ff1ff1ff1ef3ff3ff2ff2bf3ff3ff2ff3ff3df0ff1db3df19f29f13f3b73bf3ff3ff3ff3ff3ff3ff3ff1ff3ff3ff3ff3ff3773e732532537c3f43f43f43f43f43f43f42bc3bc3fc2fc2be3fc33c26e2263a03203203203203203203203363e03e83e83e83e0","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000000400400400400400400400400400400400401483c83c83e83e83e83e81c80c80c80c80c80c80c80c81c80ea27a2fa17a37a37a3fa3da3da3da1da3da3da3da2da2fa2fb3df1ff1ef3ff3ff1ff2ff3ff3ff3ff3ff3ff3df3ff3df3bf3df3df3df3b73bf3bf3ff3ff3ff3ff3ff3ff16f3ff3ff3bf3ef3bf3ef3fd32537c3743f43f43f43f43f43b42b43fc3fc2fc3fe3fc37c26e22e3a03203203203203203203203203a03a83b23e83e02b02f0200200200200200200200200200000000400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000c00400400400400400400400400401480401583c83c83c83e83e83e83c80c80c80c80c80c80c80c81c80fa2fa2fa37a37a37a1fa3da15a3da3da3da3da3da3da1fa3fb3eb3cf1ff3ef1ef3ff3ff2ff3ff3ff3ff3ff3ff3ff1df3db3ff19f3ff1ff3ff3bf3ff3ff3ff3ff3ff3ff3ef3ff3ff3bf3ff3ef3bf3fd32533c3743f43f43f43bc3b43f42b43fc3fc2fc2bc37c27e27c26e3a03203203203253203203203e03e03a03e83e03e03e02b0238200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400400400f11583c83c83ca3e81e83e80c80c80c80c80c80c80c80c81c806e2fa27a2fa37a37a1fa1fa15a3da3da1da3da3da2da2da0cb3fb0df1ff1ef1ef3ff3ff3bf3ff3ff3ff3ff3ff3ff2ff1ff3bf3df3df3b73ff3bf3ff3ff3ff3ff3ff3ff3ff1ff3ff3bf3ef3af3bf3673fd3253fc3743f43fc3f43b43f43f43fc3bc2fc2bc3fc37c27c2263a03203203203203203203203203e03a83e83e03e03e02b0318200200200200200200200200200200000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004004004004004004004004004004004004004004004004000000000000400400400400400400400400401fa1783c83c83c83e83e83c83c80c80c80c80c80c80c80c81c806e2fa2fe2fa17a37a1fa1fa35a3da3da3da3da3da2da3fa0fa0cb3fb1ff2ff3ef3ff3ff3ff3ef3ff3ff3ff3ff3ff3ff3df1df1df3ff3b71ff3b53b73ff3ff3ff3ff3ff3ff37f3bf3ff3ff3bf3ef3673ed3fd37c3743f43f43b43b43f42b43fc3fc2fc2bc2bc27c27c3fc3a03203203203203203203203e03e03e83e83e03e03e02f020029c200200200200200200200200200300000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","4004004004000000000400400400400400400400401781581583c83e83c83c83c80c80c80c80c80c80c80c80c81c806e06e2fa3fa3fa17a1fa3fa35a1da3da3da3da3da3da2da2fa0cb3fb3cf1ff1ef1ef3ff3ff2af3ff3ff3ff3ff3ff1ff3ff3ff19f3f73ff3f73ff3b73ff3ff3ff3ff3ff3ff3ff3ff3ff3ff3ef3af3bf3e73fd37c3f43f43f43b43b43b43f43f43fc2fc2fc2bc37c27c3bc3a03203203203203203203203a03e83e83e83e83e03a02a0200200200200200200200200200200200200000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","3e81e83e83e83c81c80c80c80c80c80c80c80c81c826e26e0fa3fa17a27a1fa3fa15a3da3da3da3da3da3da3da3fa3cb0cb3cf2df3ff3ff3ff3ff3bf3ff3ff3ff3ff3ff3ff3ff3df19f0bf1f73b73f73b533f3f73ff3ff3ff3ff1ff37f3ff3bf3ef3bf33f3ff3fd33d3fc3f43f43f43f43b43b42b43bc2fc2fc2fc37c27c33c3a63203203203203203203203203e83e83e83e83e03a03a0200200200200200200200200200200200200000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400","17a37a37a3fa3fa1da1da3fa3da3da3da3da3da3fa2fa0cb0cb1ef3ef2ff3ff3ff3ff3bf3ff3ff3ff3ff3ff3ff3ff3df3df3f73f71f71b53f73f73ff3ff3ff3ff3ff1ef3ff3ff3ef3ef3af3bf37f3fd3fc3f43f43f43f42b43f42f43fc2fc2fc27c23c37c33c3a63203203203203203203203e03e03e83e83e83e03a02a0200200200200200200200200200200200200000000000000000000400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400400"]</script>
+<script id="port">
+// The rules of crates/client/src/phone.rs and the ball's path from crates/game/src/lane.rs, with no page in them.
+const Port = (() => {
+  const { PI, abs, sin, cos, min, max, sign, exp, atan2, asin, hypot, pow, round } = Math, TAU = 2 * PI;
+  const clamp = (x, lo, hi) => min(max(x, lo), hi), rad = (d) => d * PI / 180, deg = (r) => r * 180 / PI;
+
+  // phone.rs
+  const STEADY = 0.045, STILL = 0.55, CALM = 0.85, SETTLES = 0.5, READIES = 0.3, STEEPEST = 1.05, HOLDS = 0.2, TIPPED = 0.45, SWINGS = 2.0,
+    BEFORE = 0.12, STIRS = 0.25, LEAST = 0.65, QUICK = 2.6, HARD = 6.2, SLOWS = 0.72, PAST = 0.55, RESTS = 1.5, STRAY = 0.26, SPUN = 1.2,
+    ASIDE = 0.40, SMOOTH = 0.10, RIGHT_BACK = 1.5, GAP = 0.35;
+  // lane.rs
+  const HALF = 0.527, HEAD = 18.288, RELEASE = 0.35, SPEEDS = [5.5, 9.0], WIDEST = 0.05, CURVE = 0.0037, SPACING = 0.3048, BALL = 0.108;
+
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  // Quaternions are [x, y, z, w].
+  const mul = ([ax, ay, az, aw], [bx, by, bz, bw]) => [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+  const spinAbout = (q, v) => { const u = [q[0], q[1], q[2]], t = cross(u, v).map((x) => 2 * x), c = cross(u, t); return v.map((x, i) => x + q[3] * t[i] + c[i]); };
+  const heldAs = (turned) => { const [a, b, g] = turned.map((d) => rad(Math.fround(d)) / 2); return mul(mul([0, 0, sin(a), cos(a)], [sin(b), 0, 0, cos(b)]), [0, sin(g), 0, cos(g)]); };
+  const short = (a) => { const x = (a + PI) % TAU; return (x < 0 ? x + TAU : x) - PI; };
+
+  class Point {
+    constructor(at, held) { this.at = at; this.held = held; this.tip = spinAbout(held, [0, 1, 0]); this.up = asin(clamp(this.tip[2], -1, 1)); }
+    round() { return abs(this.up) < STEEPEST ? atan2(this.tip[0], this.tip[1]) : null; }
+    turn(from) {
+      const f = from.held; let q = mul(this.held, [-f[0], -f[1], -f[2], f[3]]);
+      if (q[3] < 0) q = q.map((x) => -x);
+      const n = hypot(q[0], q[1], q[2]); if (n < 1e-12) return [0, 0, 0];
+      const k = 2 * atan2(n, q[3]) / n; return [q[0] * k, q[1] * k, q[2] * k];
+    }
+  }
+  const aim = (r) => WIDEST * pow(min(abs(r) / ASIDE, 1), 1.3) * (r < 0 ? -1 : 1);
+  // How far to one side of the line a swing went. Only what goes past both the line and straight ahead counts.
+  function aside(line, from, to) {
+    const went = to.map((x, i) => x - from[i]);
+    const past = (across) => atan2(dot(went, across), max(dot(went, cross([0, 0, 1], across)), 1));
+    const [x, y, z] = line.across, c = cos(line.round), s = sin(line.round);
+    const a = past(line.across), b = past([c * x - s * y, s * x + c * y, z]);
+    return { line: a, straight: b, counts: max(min(a, b), 0) + min(max(a, b), 0) };
+  }
+  const throwOf = (angle, power, spin) => ({ angle: clamp(angle, -WIDEST, WIDEST), power: clamp(power, 0, 1), spin: clamp(spin, -1, 1) });
+
+  class Phone {
+    constructor(settles = SETTLES) { this.settles = settles; this.doing = "idle"; this.been = []; this.aims = []; this.straight = 0; this.level = 0; this.still = this.calm = this.stirred = this.gentle = this.s = null; this.speed = 0; }
+    begin() { this.doing = "settling"; this.still = this.calm = this.stirred = this.gentle = this.s = null; this.aims = []; }
+    get now() { return this.been.length ? this.been[this.been.length - 1].at : 0; }
+    ready() { return this.doing === "aiming" ? this.calm !== null && this.now - this.calm >= READIES : this.doing === "swinging"; }
+    hint() {
+      if (this.gentle !== null && this.now - this.gentle < 2.5 && this.doing !== "swinging") return "Gentle";
+      return this.doing === "idle" || this.doing === "settling" ? "Settle" : this.ready() ? "Ready" : "Steady";
+    }
+    pointed() { return this.aims.length ? short(this.aims[this.aims.length - 1].round - this.straight) : 0; }
+    held() {
+      if (this.doing === "aiming") return { angle: aim(this.pointed()), back: 0, ready: this.ready() };
+      if (this.doing === "swinging") return { angle: aim(this.s.line.round), back: clamp(-this.s.through / RIGHT_BACK, 0, 1), ready: true };
+      return { angle: 0, back: 0, ready: false };
+    }
+    read(at, turned) {
+      const p = new Point(at, heldAs(turned)); let last = this.been[this.been.length - 1];
+      if (!p.held.every(Number.isFinite) || (last && p.at <= last.at)) return null;
+      if (last && p.at - last.at > GAP) { this.been = []; if (this.doing !== "idle") this.begin(); }
+      last = this.been[this.been.length - 1];
+      this.been.push(p);
+      while (this.been[0].at < p.at - 0.3) this.been.shift();
+      if (!last) return null;
+      let from = null; for (let i = this.been.length - 1; i >= 0; i--) if (this.been[i].at <= p.at - STEADY) { from = this.been[i]; break; }
+      if (!from) return null;
+      const turning = p.turn(from).map((x) => x / (p.at - from.at)), all = hypot(...turning); this.speed = all;
+      this.still = all < STILL ? this.still ?? p.at : null;
+      const calm = abs(turning[2]) < CALM ? this.calm ?? p.at : null;
+      if (this.calm !== null && calm === null) this.stirred = [this.calm, p.at];
+      this.calm = calm;
+      if (this.doing === "settling") this.settle(p);
+      else if (this.doing === "aiming") this.lineUp(p, last, turning);
+      else if (this.doing === "swinging") return this.swing(p, last, turning, all);
+      return null;
+    }
+    settle(p) {
+      const r = p.round(); if (r === null) { this.still = null; return; }
+      if (this.still !== null && p.at - this.still >= this.settles) { this.straight = r; this.level = p.up; this.aims = [{ at: p.at, round: r }]; this.calm = p.at; this.doing = "aiming"; }
+    }
+    lineUp(p, last, turning) {
+      const dt = p.at - last.at, aimed = this.aims.length ? this.aims[this.aims.length - 1].round : this.straight, tipped = abs(p.up - this.level);
+      let r = aimed; const now = tipped < HOLDS ? p.round() : null;
+      if (now !== null) { r += short(now - aimed) * (1 - exp(-dt / SMOOTH)); this.level += (p.up - this.level) * (1 - exp(-dt / 1.5)); }
+      this.aims.push({ at: p.at, round: r });
+      while (this.aims.length > 1 && this.aims[1].at <= p.at - BEFORE) this.aims.shift();
+      const ahead = [sin(aimed), cos(aimed), 0], across = cross(ahead, [0, 0, 1]), swings = dot(turning, across);
+      if (tipped < TIPPED && abs(swings) < SWINGS) return;
+      const st = this.stirred, was = st && st[1] - st[0] >= READIES && p.at - st[1] <= STIRS;
+      if (!this.ready() && !was) return;
+      this.doing = "swinging";
+      this.s = { line: { round: short(this.aims[0].round - this.straight), across }, through: p.up - this.level, from: [ahead[0] * cos(this.level), ahead[1] * cos(this.level), sin(this.level)], forward: 0, peak: 0, wrist: 0, moved: p.at, speed: swings };
+    }
+    swing(p, last, turning, all) {
+      const s = this.s, turned = p.turn(last), step = dot(turned, s.line.across), speed = dot(turning, s.line.across);
+      s.through += step; s.speed = speed;
+      if (speed < 0 && s.peak < QUICK) { s.from = p.tip; s.forward = s.peak = s.wrist = 0; }
+      else { s.forward += max(step, 0); s.peak = max(s.peak, speed); s.wrist += dot(turned, p.tip); }
+      if (all > STILL) s.moved = p.at;
+      if (s.peak >= QUICK && s.forward >= LEAST) {
+        if (speed > s.peak * SLOWS && s.through < PAST) return null;
+        this.doing = "idle";
+        const spin = max((abs(s.wrist) - STRAY) / (SPUN - STRAY), 0) * (s.wrist < 0 ? -1 : 1), off = aside(s.line, s.from, p.tip);
+        this.off = off; return throwOf(aim(s.line.round + off.counts), (s.peak - QUICK) / (HARD - QUICK), spin);
+      }
+      if ((s.forward >= LEAST && s.through > -HOLDS && speed < STILL) || p.at - s.moved > RESTS) { const g = s.forward >= LEAST; this.begin(); this.gentle = g ? p.at : null; }
+      return null;
+    }
+  }
+
+  // The ball with no pins or bumpers: steps of 1/240 s, in four parts as Rapier takes them. Right is +.
+  function path(t) {
+    const speed = SPEEDS[0] + (SPEEDS[1] - SPEEDS[0]) * t.power, h = 1 / 960, vz = speed * cos(t.angle);
+    let x = 0, vx = speed * sin(t.angle), z = RELEASE, push = 0, edge = null; const at = [[x, z]];
+    for (let n = 1; z < HEAD + 0.98 && n < 1e4; n++) {
+      if (n % 4 === 1) push = abs(x) < HALF ? t.spin * CURVE * speed * speed : 0;
+      vx += push * h; x += vx * h; z += vz * h;
+      if (edge === null && abs(x) >= HALF && z < HEAD) edge = z;
+      if (edge !== null) x = clamp(x, -HALF - 0.12, HALF + 0.12);
+      if (n % 16 === 0) at.push([x, z]);
+    }
+    return { at, edge, speed, every: 1 / 60 };
+  }
+  // Where it crosses the head pin's row, + to the right, if nothing stops it.
+  const crosses = (t) => { const s = SPEEDS[0] + (SPEEDS[1] - SPEEDS[0]) * t.power, T = (HEAD - RELEASE) / (s * cos(t.angle)); return s * sin(t.angle) * T + t.spin * CURVE * s * s * T * T / 2; };
+  const rack = () => { const all = []; for (let r = 0; r < 4; r++) for (let n = 0; n <= r; n++) all.push([(n - r / 2) * SPACING, HEAD + r * SPACING * 0.866]); return all; };
+
+  // Of the throws recorded from the real crate, the one nearest in speed and spin that crosses the pins where this does.
+  // A row is one speed (of 5) and spin (of 9); in it each aim, half a thousandth of a radian apart, has three hex digits:
+  // a bit for each pin felled, and 1024 for the gutter.
+  function recorded(rows, t) {
+    const p = round(t.power * 4), k = round((t.spin + 1) * 4), spin = k / 4 - 1, far = HEAD - RELEASE;
+    const j = clamp(round((crosses(t) - spin * CURVE * far * far / 2) / far / 0.0005), -100, 100) + 100, bits = parseInt(rows[p * 9 + k].slice(j * 3, j * 3 + 3), 16);
+    const down = rack().map((_, i) => !!(bits >> i & 1));
+    return { throw: { angle: (j - 100) * 0.0005, power: p / 4, spin }, down, fell: down.filter(Boolean).length, gutter: !!(bits & 1024) };
+  }
+
+  // The hand is made up, after the one in phone.rs's tests. Angles in radians. The phone hangs or looks away, comes round
+  // to the screen, is held there, is aimed, and is swung.
+  const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, UP = 0.15, OVER = 0.9;
+  const HAND = { start: 0, hang: -1.2, rest: 0.1, comes: 0.5, hold: 0.9, aim: 0, back: 1.4, fast: 5, side: 0, wrist: 0 };
+  function hand(o) {
+    const h = { ...HAND, ...o }, secs = 1.5 * (h.back + OVER) / h.fast, there = h.rest + h.comes, aims = there + h.hold, begins = aims + (abs(h.aim) > 1e-9 ? 0.85 : 0), ends = begins + 0.62 + secs + 0.75;
+    const at = (t) => {
+      const c = ease((t - h.rest) / h.comes), u = t - begins, go = ease((u - 0.62) / secs);
+      return { round: h.start * (1 - c) + h.aim * ease((t - aims) / 0.4) + h.side * go, up: h.hang + (UP - h.hang) * c - h.back * ease(u / 0.6) + (h.back + OVER) * go - OVER * ease((u - 0.75 - secs) / 0.5), wrist: h.wrist * go };
+    };
+    return { ...h, secs, there, aims, begins, ends, at };
+  }
+  // The readings ball.html would send for it, sixty a second, rounded as it rounds them.
+  function readings(h) {
+    let j = 1; const shake = () => { j = (Math.imul(j, 1664525) + 1013904223) >>> 0; return ((j >>> 16) / 65536 - 0.5) * 0.25; }, to = (n, by) => round(n * by) / by, out = [];
+    for (let i = 0; i / 60 < h.ends; i++) { const t = i / 60, a = h.at(t), al = ((-deg(a.round) - 170) % 360 + 360) % 360; out.push([to(5 + t, 1e4), to(al + shake(), 100), to(deg(a.up) + shake(), 100), to(deg(a.wrist) + shake(), 100)]); }
+    return out;
+  }
+  // Everything the phone's rules made of a hand, reading by reading.
+  function play(o, settles = SETTLES, keep = true) {
+    const h = hand(o), rs = readings(h), phone = new Phone(settles), log = []; let thrown = null, bowledAt = null, took = null, tookAt = null;
+    phone.begin();
+    for (const [i, r] of rs.entries()) {
+      const was = phone.doing, t = phone.read(r[0], r.slice(1)); if (was === "settling" && phone.doing === "aiming" && !thrown) { took = short(phone.straight - rad(170)); tookAt = r[0] - 5; }
+      if (t && !thrown) { thrown = t; bowledAt = i; }
+      if (keep) { const s = phone.s; log.push({ t: r[0] - 5, r, doing: thrown ? "thrown" : phone.doing, hint: phone.hint(), ready: phone.ready(), turn: phone.speed, still: phone.still === null ? 0 : r[0] - phone.still, calm: phone.calm === null ? 0 : r[0] - phone.calm, straight: phone.straight, pointed: phone.pointed(), s: s && { line: s.line.round, through: s.through, forward: s.forward, peak: s.peak, wrist: s.wrist, speed: s.speed }, at: h.at(i / 60) }); }
+    }
+    return { hand: h, log, thrown, bowledAt, off: phone.off ?? null, straight: phone.straight, took, tookAt };
+  }
+  return { Phone, play, hand, readings, path, crosses, recorded, rack, aim, aside, throwOf, deg, rad, short, HAND, HALF, HEAD, RELEASE, WIDEST, CURVE, SPEEDS, BALL, STILL, CALM, SETTLES, READIES, SWINGS, LEAST, QUICK, HARD, SLOWS, PAST, STRAY, SPUN, ASIDE };
+})();
+</script>
+<script>
+const $ = (id) => document.getElementById(id), still = matchMedia("(prefers-reduced-motion: reduce)");
+const { rad, deg, HALF, HEAD, RELEASE, SETTLES, READIES, QUICK, HARD, LEAST, STILL } = Port, ROWS = JSON.parse($("pins").textContent), RACK = Port.rack();
+const INK = { night: "#120a26", indigo: "#221450", violet: "#372377", walnut: "#4a2c2a", wood: "#8a5a41", woodSeam: "#7b4e38", pin: "#fbf4ee", ball: "#ff4f9d", tube: "#8fa6ff", dim: "#cfc0e6", amber: "#ffc35a", bark: "#2a1420" };
+const FONT = getComputedStyle(document.documentElement).fontFamily;
+
+function draw(id, paint) {
+  const c = $(id), w = c.clientWidth, h = c.clientHeight, d = Math.min(devicePixelRatio || 1, 2);
+  if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); g.lineCap = g.lineJoin = "round"; g.font = `14px ${FONT}`; paint(g, w, h);
+}
+const line = (g, pts, color, width = 2, dash = []) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.stroke(); g.setLineDash([]); };
+const disc = (g, x, y, r, fill, stroke) => { g.beginPath(); g.arc(x, y, r, 0, 7); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } };
+const words = (g, s, x, y, color = INK.pin, align = "left") => { g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); };
+
+const STAGES = [["settling", "Settling"], ["aiming", "Lined up"], ["ready", "Ready"], ["swinging", "Swinging"], ["thrown", "Thrown"]];
+$("stages").append(...STAGES.map(([, name]) => Object.assign(document.createElement("li"), { textContent: name })));
+const SAYS = { Settle: "Point the top of the phone at the screen, and hold it still", Steady: "Hold steady", Ready: "Swing!", Gentle: "Too gentle" };
+
+const FIRST = { hold: 0.9, aim: 0, fast: 5, side: 18, wrist: -60 };
+const TRIES = [["Hook into the pins", FIRST], ["Straight", { hold: 0.9, aim: 0, fast: 5, side: 0, wrist: 0 }], ["Too gentle", { hold: 0.9, aim: 0, fast: 2.4, side: 0, wrist: 0 }], ["No pause", { hold: 0.2, aim: 0, fast: 5, side: 0, wrist: 0 }], ["Aim before it is ready", { hold: 0.2, aim: 14, fast: 5, side: 0, wrist: 0 }]];
+const SLIDERS = ["hold", "aim", "fast", "side", "wrist"];
+const way = (d, right = "right", left = "left") => (d === 0 ? "0°" : `${Math.abs(d)}° ${d > 0 ? right : left}`);
+const SHOW = { hold: (v) => `${v.toFixed(2)} s`, aim: (v) => way(v), fast: (v) => `${v.toFixed(1)} rad/s`, side: (v) => way(v), wrist: (v) => way(v, "clockwise", "anticlockwise") };
+
+let swing, roll, now = 0, playing = 0, said = 0;
+const value = (id) => Number($(id).value);
+
+function shape() {
+  const v = Object.fromEntries(SLIDERS.map((s) => [s, value(s)]));
+  SLIDERS.forEach((s) => ($(s + "Out").textContent = SHOW[s](v[s])));
+  swing = Port.play({ hold: v.hold, aim: rad(v.aim), fast: v.fast, side: rad(v.side), wrist: rad(v.wrist) });
+  roll = null;
+  if (swing.thrown) {
+    const path = Port.path(swing.thrown), pins = Port.recorded(ROWS, swing.thrown);
+    let meets = path.at.findIndex(([x, z]) => path.edge === null && RACK.some(([px, pz]) => Math.hypot(px - x, pz - z) < 0.168)); if (meets < 0) meets = path.at.length - 1;
+    roll = { path, pins, from: swing.log[swing.bowledAt].t, meets, over: path.edge !== null };
+  }
+  swing.lasts = roll ? roll.from + roll.meets / 60 + 0.5 : swing.log[swing.log.length - 1].t;
+  numbers(); stepShow();
+}
+function verdict() {
+  const t = swing.thrown;
+  if (!t) {
+    const settled = swing.log.some((l) => l.doing === "aiming"), gentle = swing.log.some((l) => l.hint === "Gentle"), ready = swing.log.some((l) => l.ready);
+    if (gentle) return ["No ball. Too gentle.", `The arm came through at less than ${QUICK} radians a second. The bowler may try again.`];
+    if (!settled) return ["No ball. The game never found straight.", "The phone was not still for half a second before the swing, so there is no line to bowl along."];
+    return ["No ball.", ready ? "The line was ready, but no swing followed that counts." : "Straight was found, but the line was not steady for long enough before the swing."];
+  }
+  const p = roll.pins, x = Port.crosses(t), where = Math.abs(x) < 0.005 ? "down the middle" : `${Math.round(Math.abs(x) * 100)} cm ${x > 0 ? "right" : "left"} of the middle at the pins`;
+  const head = p.fell === 10 ? "Strike" : p.gutter && !p.fell ? "Gutter ball" : `${p.fell} pin${p.fell === 1 ? "" : "s"}`;
+  let more = p.gutter && !p.fell ? `It left the lane ${roll.path.edge?.toFixed(1) ?? "18"} m down.` : `${roll.path.speed.toFixed(1)} metres a second, ${where}.`;
+  if (value("aim") !== 0 && Math.abs(deg(swing.log[swing.bowledAt - 1].s.line)) < 1) more += ` It did not go where the phone was pointed. The first half second of stillness came after the aiming, so that direction became straight.`;
+  return [head, more];
+}
+function tell(wait = 250) { clearTimeout(said); said = setTimeout(() => { const [a, b] = verdict(), e = document.createElement("b"); e.textContent = a; $("verdict").replaceChildren(e, b); }, wait); }
+
+const STATE = [["Still for", (l) => `${l.still.toFixed(2)} of ${SETTLES} s`], ["Steady for", (l) => (l.settled ? `${l.calm.toFixed(2)} of ${READIES} s` : "no line yet")], ["Straight at", (l) => (l.settled ? `${((deg(l.straight) % 360 + 360) % 360).toFixed(1)}°` : "not known")], ["Line", (l) => (l.settled ? `${(deg(l.s ? l.s.line : l.pointed) + 0).toFixed(1)}°` : "not known")],
+  ["Forward", (l) => (l.s ? `${l.s.forward.toFixed(2)} of ${LEAST}` : "0")], ["Fastest", (l) => (l.s ? `${l.s.peak.toFixed(2)} rad/s` : "0")], ["Wrist turned", (l) => (l.s ? `${Math.round(deg(l.s.wrist))}°` : "0°")], ["Phone says", (l) => l.says]];
+$("state").append(...STATE.map(([name]) => { const d = document.createElement("div"); d.innerHTML = "<dt></dt><dd></dd>"; d.firstChild.textContent = name; return d; }));
+
+function at(t) {
+  const i = Math.max(0, Math.min(swing.log.length - 1, Math.round(t * 60))), l = { ...swing.log[i] };
+  l.stage = l.doing === "aiming" && l.ready ? "ready" : l.doing; l.settled = l.doing !== "settling";
+  l.says = l.doing === "thrown" ? "Rolling" : { Settle: "Hold it still", Steady: "Hold steady", Ready: "Swing!", Gentle: "Too gentle" }[l.hint];
+  if (l.doing === "thrown") { const last = swing.log[swing.bowledAt - 1]; l.s = last.s; l.pointed = last.pointed; }
+  return l;
+}
+const STAGE_INK = { settling: INK.indigo, aiming: "#2b3a86", ready: "#3f62b8", swinging: "#8c2a62", thrown: INK.night };
+function show() {
+  const l = at(now), n = STAGES.findIndex(([s]) => s === l.stage);
+  [...$("stages").children].forEach((e, i) => { e.className = i === n ? "now" : ""; if (i === n) e.setAttribute("aria-current", "step"); else e.removeAttribute("aria-current"); });
+  $("time").max = swing.lasts; $("time").value = now; $("timeOut").textContent = `${now.toFixed(2)} s`;
+  [...$("state").children].forEach((e, i) => (e.lastChild.textContent = STATE[i][1](l)));
+  draw("arm", (g, w, h) => arm(g, w, h, l)); draw("speed", speeds); draw("top", lane);
+}
+function arm(g, w, h, l) {
+  g.fillStyle = INK.night; g.fillRect(0, 0, w, h);
+  const k = Math.min(1, w / 470), sx = w * 0.56, sy = 74, reach = 88 * k + 12, a = l.at.up, foot = h - 20;
+  line(g, [[0, foot], [w, foot]], INK.violet, 2);
+  const tv = w - 14; line(g, [[tv, 44], [tv, 130]], INK.dim, 6); words(g, "screen", tv + 6, 34, INK.dim, "right");
+  line(g, [[sx, sy], [tv - 10, sy - 12]], INK.violet, 2, [4, 6]);
+  const body = "#6f5aa8"; disc(g, sx - 4, sy - 34, 15, body); line(g, [[sx - 4, sy + 2], [sx - 14, sy + 66]], body, 24); line(g, [[sx - 14, sy + 66], [sx + 12, foot - 4]], body, 13); line(g, [[sx - 14, sy + 66], [sx - 42, foot - 4]], body, 13);
+  const hx = sx + Math.cos(a) * reach, hy = sy - Math.sin(a) * reach; line(g, [[sx, sy], [hx, hy]], INK.dim, 9);
+  g.save(); g.translate(hx, hy); g.rotate(-a); const thick = 7 + 13 * Math.abs(Math.sin(l.at.wrist)); g.fillStyle = l.doing === "thrown" ? INK.dim : INK.ball; g.beginPath(); g.roundRect(0, -thick / 2, 36, thick, 4); g.fill(); g.restore();
+  // From above: straight, the line, and where the phone points.
+  const cx = w * 0.17 + 8, cy = h - 56, r = 88, up = (d, n) => [cx + Math.sin(d) * n, cy - Math.cos(d) * n];
+  words(g, "Pointing, from above", 12, 24, INK.dim);
+  g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r, -Math.PI / 2 - 0.7, -Math.PI / 2 + 0.7); g.closePath(); g.fillStyle = INK.indigo; g.fill();
+  const off = l.settled ? Port.short(l.straight - rad(170)) * 1 : 0;
+  if (l.settled) { line(g, [[cx, cy], up(off, r + 10)], INK.pin, 1.5, [5, 5]); const d = l.s ? l.s.line : l.pointed; line(g, [[cx, cy], up(off + d, r)], INK.amber, 4); }
+  if (Math.abs(a) < 1.05) disc(g, ...up(l.at.round, r - 8), 7, INK.ball); disc(g, cx, cy, 5, INK.pin);
+  words(g, l.settled ? "Yellow is the line" : "No line yet", 12, h - 28 + 20, l.settled ? INK.amber : INK.dim);
+}
+function speeds(g, w, h) {
+  const L = 6, R = w - 6, top = 8, base = h - 24, T = swing.lasts, X = (t) => L + (R - L) * Math.min(1, t / T), lo = -4.2, hi = 7.6, Y = (v) => base - (base - top) * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo);
+  let from = 0, was = at(0).stage; const ends = [];
+  swing.log.forEach((l, i) => { const s = at(i / 60).stage; if (s !== was) { ends.push([was, from, l.t]); from = l.t; was = s; } }); ends.push([was, from, T]);
+  for (const [s, a, b] of ends) { g.fillStyle = STAGE_INK[s]; g.fillRect(X(a), top, X(b) - X(a), base - top); }
+  for (const [v, name] of [[HARD, `${HARD} is full power`], [QUICK, `${QUICK} bowls`], [0, "0"]]) { line(g, [[L, Y(v)], [R, Y(v)]], v ? INK.amber : INK.dim, 1, v ? [5, 5] : []); words(g, name, R - 6, Y(v) - 5, v ? INK.amber : INK.dim, "right"); }
+  const seen = swing.log.filter((l) => l.t <= T), upto = swing.bowledAt ?? 1e9;
+  line(g, seen.filter((_, i) => i < upto || !swing.thrown).filter((l) => !l.s).map((l) => [X(l.t), Y(l.turn)]), INK.dim, 2);
+  line(g, seen.filter((l, i) => l.s && i < upto).map((l) => [X(l.t), Y(l.s.speed)]), "#ff8fbf", 3);
+  if (swing.thrown) { const s = swing.log[swing.bowledAt - 1]; disc(g, X(s.t), Y(s.s.speed), 6, INK.ball, INK.pin); words(g, "let go", X(s.t) + 10, Y(s.s.speed) - 8); }
+  line(g, [[X(now), top], [X(now), base]], INK.pin, 2); words(g, "How fast the phone turns, radians a second", L, h - 7, INK.dim);
+}
+function lane(g, w, h) {
+  const mid = w / 2, half = Math.min(w / 2 - 34, 118), top = 14, bottom = h - 26, far = HEAD + 1.0, X = (x) => mid + x / HALF * half, Y = (z) => bottom - (bottom - top) * z / far;
+  g.fillStyle = INK.night; g.fillRect(mid - half - 30, 0, 2 * half + 60, h);
+  g.fillStyle = INK.indigo; g.fillRect(mid - half - 24, top, 2 * half + 48, bottom - top);
+  g.fillStyle = INK.wood; g.fillRect(mid - half, top, 2 * half, bottom - top);
+  for (let i = 1; i < 13; i++) line(g, [[mid - half + i * half * 2 / 13, top], [mid - half + i * half * 2 / 13, bottom]], INK.woodSeam, 1);
+  for (let i = -3; i <= 3; i++) { const x = X(i * HALF / 4), y = Y(4.75 - 0.28 * Math.abs(i)); g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x - 5, y + 5); g.lineTo(x + 5, y + 5); g.fillStyle = "#ecd9d4"; g.fill(); }
+  line(g, [[mid - half, bottom], [mid + half, bottom]], INK.pin, 3);
+  const gone = roll ? Math.round((now - roll.from) * 60) : -1, hit = roll && gone >= roll.meets;
+  const l = at(now); if (l.doing !== "thrown" && l.settled) { const a = Port.aim(l.s ? l.s.line : l.pointed); g.globalAlpha = l.ready || l.s ? 0.95 : 0.4; line(g, [[X(0), Y(0.4)], [X(Math.tan(a) * 9.1), Y(9.5)]], INK.amber, 4, [10, 8]); g.globalAlpha = 1; }
+  if (gone >= 0) { const pts = roll.path.at.slice(0, Math.min(gone, roll.meets) + 1).map(([x, z]) => [X(x), Y(z)]), b = pts[pts.length - 1]; line(g, pts, INK.ball, 4); disc(g, ...b, 13, INK.ball, INK.pin); }
+  RACK.forEach(([x, z], i) => { const down = hit && roll.pins.down[i]; disc(g, X(x), Y(z), 6.5, down ? null : INK.pin, down ? INK.pin : INK.bark); });
+  words(g, `Drawn ${Math.round((half / HALF) / ((bottom - top) / far))} times too wide`, mid, h - 6, INK.dim, "center");
+}
+function record() { const p = roll?.pins; $("record").textContent = p ? `Hollow pins fell. They are recorded, from the real physics: the nearest of 9,045 stored throws, at power ${p.throw.power} and spin ${p.throw.spin}, felled ${p.fell}.` : "No ball was bowled, so every pin stands."; }
+
+function numbers() {
+  const t = swing.thrown, o = swing.off; record();
+  $("tAngle").textContent = t ? `${Math.abs(deg(t.angle)).toFixed(2)}° ${t.angle < -1e-4 ? "left" : t.angle > 1e-4 ? "right" : ""}` : "no ball"; $("tPower").textContent = t ? `${Math.round(t.power * 100)}%` : "no ball"; $("tSpin").textContent = t ? `${Math.round(Math.abs(t.spin) * 100)}% ${t.spin < 0 ? "left" : t.spin > 0 ? "right" : ""}` : "no ball";
+  const side = (r) => `${Math.abs(deg(r)).toFixed(1)}° ${r < 0 ? "left" : "right"}`;
+  $("offs").textContent = o ? `Your swing went ${side(o.line)} of the line and ${side(o.straight)} of straight ahead, so ${Math.abs(deg(o.counts)) < 0.05 ? "nothing counts" : `${side(o.counts)} counts`}.` : "";
+}
+function changed() { stop(); shape(); now = swing.lasts; show(); tell(); $("tries").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", SLIDERS.every((s) => value(s) === TRIES[i][1][s]))); }
+function stop() { cancelAnimationFrame(playing); playing = 0; $("play").textContent = "Play the swing"; }
+const set = (v) => { SLIDERS.forEach((s) => ($(s).value = v[s])); changed(); };
+SLIDERS.forEach((s) => $(s).addEventListener("input", changed));
+$("tries").append(...TRIES.map(([name, v]) => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => set(v); return b; }));
+$("mirror").onclick = () => set({ hold: value("hold"), fast: value("fast"), aim: -value("aim"), side: -value("side"), wrist: -value("wrist") });
+$("time").addEventListener("input", () => { stop(); now = value("time"); show(); tell(); });
+$("play").onclick = () => {
+  if (playing) { stop(); return tell(); }
+  if (still.matches) { now = swing.lasts; show(); return tell(); }
+  clearTimeout(said); $("verdict").replaceChildren(); $("play").textContent = "Stop"; const began = performance.now();
+  const step = (t) => { now = Math.min(Math.max(0, (t - began) / 1000), swing.lasts); show(); if (now >= swing.lasts) { stop(); tell(0); } else playing = requestAnimationFrame(step); };
+  playing = requestAnimationFrame(step);
+};
+
+// The half second, taken away.
+const TURNS = Array.from({ length: 41 }, (_, i) => (i - 20) * 2);
+function bowlers(settles, rest) {
+  return TURNS.map((d) => { const p = Port.play({ start: rad(d), hang: 0.15, rest, hold: 1.5 }, settles, false), t = p.thrown; return { d, t, took: p.took, ready: p.tookAt === null ? null : p.tookAt + READIES, x: t ? Port.crosses(t) : null, path: t ? Port.path(t) : null }; });
+}
+let kept, bare;
+const sum = (all) => { const b = all.filter((o) => o.t), r = all.filter((o) => o.ready !== null); return { n: b.length, miss: b.reduce((s, o) => s + Math.abs(o.x), 0) / b.length, gutter: b.filter((o) => o.path.edge !== null).length, ready: r.reduce((s, o) => s + o.ready, 0) / r.length }; };
+function experiment(all = true) {
+  const wait = value("wait"), away = value("away"), one = value("one");
+  $("waitOut").textContent = wait ? `${wait.toFixed(2)} s` : "none"; $("awayOut").textContent = `${away.toFixed(2)} s`; $("oneOut").textContent = way(one);
+  if (all) {
+    kept = bowlers(SETTLES, away); bare = bowlers(wait, away); const K = sum(kept), B = sum(bare), cm = (v) => `${(v * 100).toFixed(1)} cm`;
+    $("tally").replaceChildren(...[["The game, 0.5 s", K], [`Changed, ${wait ? wait.toFixed(2) + " s" : "no wait"}`, B]].map(([name, s]) => { const tr = document.createElement("tr"); tr.innerHTML = "<th scope=row></th><td></td><td></td><td></td>"; [name, cm(s.miss), `${s.gutter} of ${s.n}`, `${s.ready.toFixed(2)} s`].forEach((v, i) => (tr.children[i].textContent = v)); return tr; }));
+    const bad = (s) => s.miss > 0.05, tail = ` The changed rule missed by ${cm(B.miss)} on average and sent ${B.gutter} of ${B.n} off the lane.`;
+    clearTimeout(experiment.t); experiment.t = setTimeout(() => { $("lesson").textContent = wait === SETTLES ? "Both rules are the same now. Move the first slider to change one." : bad(B) && !bad(K) ? `The game's rule missed by ${cm(K.miss)} on average.${tail} It took straight ahead from the phone before it had come round.` : bad(B) && bad(K) ? `Both rules fail. The bowlers stayed turned away for about as long as the game's own rule waits, so it missed by ${cm(K.miss)} on average and sent ${K.gutter} of ${K.n} off the lane.${tail}` : bad(K) ? `The longer wait wins here. The game's rule missed by ${cm(K.miss)} and sent ${K.gutter} of ${K.n} off the lane.${tail} The price is in the last column.` : `Both rules bowl nearly straight here.${tail} The bowlers did not stay turned away for long enough to fool either.`; }, 250);
+  }
+  const i = TURNS.indexOf(one), say = (o) => (o.t ? `took straight to be ${Math.abs(deg(o.took)) < 0.5 ? "at the screen" : `${Math.abs(deg(o.took)).toFixed(0)}° ${o.took > 0 ? "right" : "left"} of the screen`} and bowled ${Math.abs(o.x) < 0.005 ? "down the middle" : `${Math.round(Math.abs(o.x) * 100)} cm ${o.x > 0 ? "right" : "left"} of the middle${o.path.edge !== null ? ", off the lane" : ""}`}` : "bowled nothing");
+  $("oneSays").textContent = `Shown in pink. The game's rule ${say(kept[i])}. The changed rule ${say(bare[i])}.`;
+  draw("fan", (g, w, h) => {
+    const wide = (h / 2 - 52) / 2, edge = HALF * (1 + 5 / wide); [[kept, "The game's rule"], [bare, "The changed rule"]].forEach(([set, name], k) => {
+      const cy = h / 2 * k + 30 + wide, L = 4, R = w - 6, X = (z) => L + (R - L) * z / (HEAD + 0.95), Y = (x) => cy + x / HALF * wide;
+      words(g, name, L, h / 2 * k + 18, INK.bark);
+      g.fillStyle = INK.indigo; g.fillRect(L, cy - wide - 10, R - L, 2 * wide + 20); g.fillStyle = INK.wood; g.fillRect(L, cy - wide, R - L, 2 * wide);
+      set.forEach((o, j) => o.path && j !== i && line(g, o.path.at.filter(([, z]) => z < HEAD + 0.9).map(([x, z]) => [X(z), Y(Math.max(-edge, Math.min(edge, x)))]), "rgba(251,244,238,.6)", 1.2));
+      const o = set[i]; if (o.path) line(g, o.path.at.filter(([, z]) => z < HEAD + 0.9).map(([x, z]) => [X(z), Y(Math.max(-edge, Math.min(edge, x)))]), "#ff8fbf", 4);
+      RACK.forEach(([x, z]) => disc(g, X(z), Y(x), 3.5, INK.pin, INK.bark));
+    });
+  });
+}
+["wait", "away"].forEach((s) => $(s).addEventListener("input", () => experiment())); $("one").addEventListener("input", () => experiment(false));
+
+// One ball through the whole system.
+const ROOM = "5f0c2e9a417bd3688e21c07fa4b9d653", ANA = "a17c40de92b8536f", BEN = "b3e95d07c1f2684a", j = JSON.stringify;
+const PARTS = {
+  ben: ["The bowler's phone", "A web page with no rules in it. While it is its player's turn it writes down a time, three angles and three pushes at each sensor event. The rest of the time it sends no readings at all.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L296"],
+  ana: ["Ana's phone", "The same page. It is told whose turn it is, and sends no readings until it is Ana's.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L294"],
+  relay: ["The room", "A Cloudflare Worker with one Durable Object, a single small server with its own state, for each room. It holds one socket for the game and up to six for phones. It puts a phone's id in front of what the phone says, and passes it on. It never decides who may play.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/relay/src/index.js#L23"],
+  link: ["link.rs", "Holds one socket to the relay for every phone, and tries to open a direct WebRTC channel to each phone as well. Messages come out as pairs of an id and what was said.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/link.rs#L46"],
+  lobby: ["lobby.rs", "Seats up to three players. A seat has a name and the id of a phone, and two seats may have the same id. That is all it takes to share one.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/lobby.rs#L12"],
+  phone: ["phone.rs", "The rules at the top of this page. There is one Phone for each connection, and only the bowler's is awake.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/phone.rs#L321"],
+  lane: ["lane.rs", "Steps the ball and ten pins 240 times a second in Rapier, with no clock or picture of its own.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L61"],
+  score: ["game.rs and score.rs", "Whose turn it is, which pins stand, and each player's card. A card stores only the pins each ball felled. Every total is worked out from that.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/score.rs#L29"],
+  draw: ["session.rs and frame.rs", "The camera, the lights and the slow motion. It plays a roll in slow motion around the moment of impact if all the pins will fall.", "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/session.rs#L133"],
+};
+let step = 0, part = null;
+function steps() {
+  const shared = $("who").value === "shared", lan = $("lan").checked, t = swing.thrown, p = roll?.pins, end = swing.bowledAt ?? swing.log.length - 1, rs = swing.log.slice(end - (lan ? 0 : 1), end + 1).map((l) => [...l.r, 0, 0, 0]);
+  const show = (title, line, buttons, moves, place) => ({ show: { title, line, buttons, frames: 10, players: [{ name: "Ana", bumpers: false }, { name: "Ben", bumpers: false }], shared, moves, place, nameless: false, over: false } });
+  const l = swing.log[Math.max(0, end - 1)], s = l.s, num = (o) => j(o, (_, v) => (typeof v === "number" ? +v.toFixed(4) : v), 1);
+  const out = [shared ? ["Ana joins, then adds Ben", "The code on the television is an address with a room name in it, 16 random bytes. Ana's phone opens a socket to that room and gives her name. Then she types Ben's name on the same phone, and he gets a seat with the same phone id.", ["ben", "relay", "link", "lobby"], `wss://andrewyao.app/bowling/pair/${ROOM}\n  ?role=phone&id=${BEN}\n\nthe game hears\n${BEN}:${j({ page: 0.7316, name: "Ana" })}\n${BEN}:${j({ add: "Ben" })}`, "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L184"] : ["Ben's phone joins the room", "The code on the television is an address with a room name in it, 16 random bytes. The phone opens a socket to that room under an id it made up itself. It keeps the id, so a page that reloads gets its seat back.", ["ben", "relay", "link"], `wss://andrewyao.app/bowling/pair/${ROOM}\n  ?role=phone&id=${BEN}\n\nthe phone says\n${j({ page: 0.7316, name: "Ben" })}\n\nthe game hears\n${BEN}:${j({ page: 0.7316, name: "Ben" })}`, "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/relay/src/index.js#L8"]];
+  if (shared) out.push(["It is Ben's turn, and the phone may be in Ana's hand", "Two seats have this phone's id, and Ben has not said he has it. So the phone shows a button and is told not to report its movement. Handing it over can't bowl a ball.", ["lobby", "link", "relay", "ben"], num(show("Ben's turn", "Pass the phone to Ben. It won't bowl until they tap", ["mine", "bumpers 1", "lobby"], false, 1)), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/lobby.rs#L69"],
+    ["Ben taps the button", "The seat is marked as having the phone. The game still ignores the phone for one second, because the hand that tapped has yet to hold it out.", ["ben", "relay", "link", "lobby"], `${BEN}:${j({ do: "mine" })}`, "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/web.rs#L37"]);
+  out.push([shared ? "The phone starts to report" : "It is Ben's turn", shared ? "Now moves is true, and the page starts to send readings." : "Each phone gets its own message. Only Ben's says moves is true, so Ana's phone sends no readings and can't bowl out of turn.", shared ? ["phone", "link", "relay", "ben"] : ["lobby", "link", "relay", "ben", "ana"], (shared ? "" : `${ANA}:${j({ show: { title: "Ben is bowling", moves: false } })}\n(shortened)\n\n${BEN}:`) + num(show("Your turn", SAYS.Settle, ["lobby"], true, 1)), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/say.rs#L309"],
+    ["The phone reports how it is held", `Each reading is a time in seconds, the three angles in degrees, and three pushes. The game's swing rules never use the pushes, which are only saved when you record moves. They are zero here because the made-up hand has none. ${lan ? "On a direct channel each reading goes at once." : "Through the relay they go two at a time, about thirty messages a second."}`, ["ben"], j({ r: rs }), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/ball.html#L297"],
+    lan ? ["The reading takes the short way", "The phone and the television share a network, so the reading skips the relay. The channel is told never to resend. A lost reading is not worth waiting for, because the next is on its way.", ["ben", "link"], `ball.html to link.rs\n${j({ r: rs })}\n\nlink.rs knows which phone this channel belongs to, so no id is needed.`, "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/link.rs#L333"]
+      : ["The room says who said it", `All the phones reach the game down one socket, so the room puts the sender's id in front. ${shared ? "With one phone here it is always the same id." : "Ana's phone would come down the same socket with a different id."}`, ["relay", "link"], `${BEN}:${j({ r: rs })}`, "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/relay/src/index.js#L112"],
+    ["The rules read it", s ? "This is the state of Ben's Phone one reading before the end of your swing. The connection of anyone who isn't bowling stays idle and ignores what it reads." : "This is the last reading of your swing. It bowled nothing, so the steps after this have nothing to show.", ["phone"], num(s ? { doing: "Swinging", line: s.line, through: s.through, forward: s.forward, peak: s.peak, wrist: s.wrist } : { doing: l.doing, still_for: l.still, hint: l.hint }), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/web.rs#L620"]);
+  if (!t) return out;
+  const eyes = p.fell === 10, all = [p.fell];
+  return [...out, ["A throw comes out", "Three numbers, each kept within its range. The game takes them only while it waits for a ball. From here on it does not matter whether a phone or a keyboard bowled.", ["phone", "score"], num({ angle: t.angle, power: t.power, spin: t.spin }), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L92"],
+    ["Ben's phone buzzes", "The message goes only to the phone that owns the bowler's seat, and always through the relay. On an iPhone a sound stands in, because Safari doesn't let a web page vibrate the phone.", ["draw", "link", "relay", "ben"], `${BEN}:${j({ cue: "release" })}`, "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/client/src/web.rs#L358"],
+    ["The lane works ahead of the picture", `At 60 frames a second, each frame works out five moments of a sixtieth of a second and shows one, so the pins have fallen in the numbers before the ball reaches them on the screen. ${eyes ? "This one is a strike, so it is shown in slow motion." : "Slow motion is kept for when all of them fall."} The pins here are from the recorded throw.`, ["lane", "draw"], num({ fell: p.fell, gutter: p.gutter, standing: p.down.flatMap((d, i) => (d ? [] : [i + 1])) }), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/lane.rs#L65"],
+    ["The card takes the count", eyes ? "A strike is worth ten and the next two balls, so the total stays unknown until they are bowled." : `The card has one more ball to come in this frame, at ${10 - p.fell} pins. Totals are never stored.`, ["score"], num({ frames: [all], totals: eyes ? [null] : [p.fell], turn: eyes ? "Ana" : "Ben, second ball" }), "https://github.com/andrewyao/lightbowling/blob/ebc3acf3b92a247c03747efd530f445a9380e7a2/crates/game/src/score.rs#L117"]];
+}
+function stepShow() {
+  const all = steps(); step = Math.min(step, all.length - 1); const [title, text, live, wire, link] = part ? [PARTS[part][0], PARTS[part][1], [], "", PARTS[part][2]] : all[step];
+  const put = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
+  put("stepTitle", part ? title : `${step + 1} of ${all.length}. ${title}`); put("stepText", text); put("stepWire", wire); $("stepWire").hidden = !wire; $("stepLink").href = link;
+  document.querySelectorAll(".part").forEach((b) => { b.classList.toggle("live", live.includes(b.dataset.part)); b.setAttribute("aria-pressed", b.dataset.part === part); b.disabled = b.dataset.part === "ana" && $("who").value === "shared"; b.style.opacity = b.disabled ? 0.45 : 1; });
+  document.querySelector('[data-part=ben]').textContent = $("who").value === "shared" ? "The shared phone, ball.html" : "Ben's phone, ball.html";
+  $("prev").disabled = !part && step === 0; $("next").disabled = !part && step === all.length - 1;
+}
+$("next").onclick = () => { if (part) part = null; else step++; stepShow(); }; $("prev").onclick = () => { if (part) part = null; else step--; stepShow(); };
+$("who").onchange = $("lan").onchange = () => { part = null; stepShow(); };
+document.querySelectorAll(".part").forEach((b) => (b.onclick = () => { part = part === b.dataset.part ? null : b.dataset.part; stepShow(); }));
+
+set(FIRST); experiment();
+let was = innerWidth; addEventListener("resize", () => { if (innerWidth === was) return; was = innerWidth; show(); experiment(false); });
+
+</script>
+</body>
+</html>

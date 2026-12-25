@@ -63,11 +63,13 @@ const STEP: f32 = 1.0 / 240.0;
 const KEEP: u32 = 4;
 const EVERY: f32 = STEP * KEEP as f32;
 const AHEAD: usize = 5;
-/// How tightly a fully spun ball curves, in radians for each metre it goes.
-/// A real one skids straight on the oil and hooks late, which looks like a
-/// swerve nobody asked for. This curves from the hand, and by as much at any
-/// speed, so that it can be learnt.
-const CURVE: f32 = 0.0037;
+/// How tightly a fully spun ball curves once it bites, in radians for each
+/// metre it goes: as much at any speed, so that it can be learnt.
+const CURVE: f32 = 0.0100;
+/// The ball skids on the oil up to the first of these, in metres down the
+/// lane, and bites fully by the second. Any later or more sudden, and the
+/// hook looks like a swerve nobody asked for.
+const BITES: [f32; 2] = [5.0, 10.0];
 /// Leaning past this, by the cosine, a pin is down.
 const LEANS: f32 = 0.94;
 /// Seconds pins have to come to rest once the ball is in the pit, and the
@@ -116,6 +118,13 @@ impl Throw {
     pub fn speed(self) -> f32 {
         SPEEDS[0] + (SPEEDS[1] - SPEEDS[0]) * self.power
     }
+}
+
+/// How much of its curve a ball has `z` metres down the lane, from 0, still
+/// skidding, to 1.
+fn bite(z: f32) -> f32 {
+    let t = ((z - BITES[0]) / (BITES[1] - BITES[0])).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Which way is `angle` to the right of straight down the lane.
@@ -427,7 +436,7 @@ impl Roll {
             let on_lane = at.x.abs() < HALF && at.y > BALL * 0.8;
             // Off a rail it goes straight, or it would only curve back in.
             let hook = if on_lane && self.struck.is_none() && !self.railed {
-                self.throw.spin * CURVE * self.throw.speed().powi(2)
+                self.throw.spin * CURVE * bite(at.z) * self.throw.speed().powi(2)
             } else {
                 0.0
             };
@@ -583,8 +592,8 @@ mod tests {
     }
 
     #[test]
-    fn a_spun_ball_curves_all_the_way_and_as_much_at_any_speed() {
-        // How far aside it is, and has turned, a third at a time.
+    fn a_spun_ball_skids_then_hooks_and_as_much_at_any_speed() {
+        // How far aside it is, a third of the lane at a time.
         let path = |power| {
             let mut roll = Roll::new(Throw::new(0.0, power, 1.0), &[], false);
             roll.finish();
@@ -597,10 +606,21 @@ mod tests {
         for (s, f) in slow.iter().zip(fast) {
             assert!((s - f).abs() < 0.03, "{slow:?} {fast:?}");
         }
-        let turns = [slow[1], slow[2] - slow[1], slow[3] - slow[2]];
-        assert!(turns[0] > 0.04, "it is seen to curve early: {turns:?}");
-        let [first, second] = [turns[1] - turns[0], turns[2] - turns[1]];
-        assert!((first / second - 1.0).abs() < 0.25, "evenly: {turns:?}");
+        assert!(slow[1].abs() < 0.01, "it skids straight: {slow:?}");
+        assert!(slow[2] > 0.05, "it is seen to turn by here: {slow:?}");
+        let [middle, last] = [slow[2] - slow[1], slow[3] - slow[2]];
+        assert!(last > middle * 2.0, "it hooks late: {slow:?}");
+    }
+
+    #[test]
+    fn a_ball_aimed_right_and_spun_left_comes_back_to_the_pins() {
+        let mut roll = Roll::new(Throw::new(0.036, 0.6, -1.0), &[], false);
+        roll.finish();
+        let lane = roll.kept.iter().filter(|s| s.ball.at.z < HEAD);
+        let widest = lane.map(|s| -s.ball.at.x).fold(0.0, f32::max);
+        // With bumpers up it must not reach the rail, or it would hook no more.
+        assert!(widest > 0.2 && widest < RAIL - BALL - 0.02, "{widest}");
+        assert!(crosses(0.036, -1.0).abs() < 0.12);
     }
 
     #[test]

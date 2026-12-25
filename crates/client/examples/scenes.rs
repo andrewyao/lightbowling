@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use client::frame;
+use client::lobby::Hand;
 use client::quality::Quality;
 use client::session::Session;
 use game::lane::{Roll, rack};
@@ -114,6 +115,25 @@ fn main() {
     s.throw(Throw::new(0.05, 0.6, 0.0));
     rolled(&mut s, 8.7);
     shoot("9-bumpers-b", &s);
+
+    let mut s = fresh(2);
+    s.hands = vec![Hand::Left; 2];
+    s.held.ready = true;
+    run(&mut s, 1.0);
+    shoot("10-left", &s);
+    for (name, back) in [("10-left-a", 0.2), ("10-left-b", 0.4)] {
+        s.held.back = back;
+        run(&mut s, 0.4);
+        shoot(name, &s);
+    }
+    // A hook from the left, back to the pins.
+    s.throw(Throw::new(-0.036, 0.6, 1.0));
+    run(&mut s, 0.25);
+    shoot("10-left-c", &s);
+    for (name, z) in [("10-hook-a", 5.0), ("10-hook-b", 11.0), ("10-hook-c", 16.0)] {
+        rolled(&mut s, z);
+        shoot(name, &s);
+    }
 
     // Some pins left, cleared round, and picked off.
     let mut s = fresh(1);
